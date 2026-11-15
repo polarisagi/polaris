@@ -1,4 +1,4 @@
-- id: polarisagi/polaris-plugins-official
+- id: polarisagi/polaris-official
   name: Polaris Official Plugins
   type: plugin
   publisher: polarisagi
@@ -47,7 +47,23 @@
   type: plugin
   publisher: anthropic
   repo_url: https://github.com/anthropics/knowledge-work-plugins
-  description: Anthropic 官方发布的知识工作流（Knowledge Work）相关插件。包含各种高级的信息处理与工作流自动化插件。
+  description: Anthropic 官方 Knowledge Work Plugins。原 Polaris 镜像对应的十四个第一方包仅启用技能；其余条目保持各自的组件安装方式。
+  component_policy: skills_only
+  catalog_aliases:
+    polarisagi/polaris-official/polaris-knowledge-work-customer-support: anthropic/knowledge-work-plugins/customer-support
+    polarisagi/polaris-official/polaris-knowledge-work-data: anthropic/knowledge-work-plugins/data
+    polarisagi/polaris-official/polaris-knowledge-work-design: anthropic/knowledge-work-plugins/design
+    polarisagi/polaris-official/polaris-knowledge-work-engineering: anthropic/knowledge-work-plugins/engineering
+    polarisagi/polaris-official/polaris-knowledge-work-enterprise-search: anthropic/knowledge-work-plugins/enterprise-search
+    polarisagi/polaris-official/polaris-knowledge-work-finance: anthropic/knowledge-work-plugins/finance
+    polarisagi/polaris-official/polaris-knowledge-work-human-resources: anthropic/knowledge-work-plugins/human-resources
+    polarisagi/polaris-official/polaris-knowledge-work-legal: anthropic/knowledge-work-plugins/legal
+    polarisagi/polaris-official/polaris-knowledge-work-marketing: anthropic/knowledge-work-plugins/marketing
+    polarisagi/polaris-official/polaris-knowledge-work-operations: anthropic/knowledge-work-plugins/operations
+    polarisagi/polaris-official/polaris-knowledge-work-product-management: anthropic/knowledge-work-plugins/product-management
+    polarisagi/polaris-official/polaris-knowledge-work-productivity: anthropic/knowledge-work-plugins/productivity
+    polarisagi/polaris-official/polaris-knowledge-work-sales: anthropic/knowledge-work-plugins/sales
+    polarisagi/polaris-official/polaris-knowledge-work-small-business: anthropic/knowledge-work-plugins/small-business
   is_builtin: 1
   trust_tier: 3
   enabled: 1

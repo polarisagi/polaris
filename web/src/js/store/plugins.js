@@ -10,6 +10,7 @@ Alpine.store('plugins', {
   loading: false,
   syncing: false,
   filter: 'plugin',   // 'plugin' | 'mcp'（UI 名「连接器」）| 'skill' | 'marketplace'
+  section: 'expert',  // 'expert' | 'team' | 'plugin' | 'skill' | 'mcp' | 'marketplace'
   search: '',
   installing: {},  // catalogID → true
   uninstalling: {},
@@ -46,9 +47,9 @@ Alpine.store('plugins', {
     return Alpine.store('i18n').lang === 'zh'
   },
 
-  // useZh 中文界面且有中文、且上游原文未在中文生成后变更时才用中文。
+  // 卡片中文只显示通过名称/描述指纹确认新鲜的短元数据；详情正文由 README 文档接口提供。
   useZh(entry) {
-    return this.isZh() && !entry.i18n_stale && !!(entry.name_zh || entry.summary_zh || entry.description_zh)
+    return this.isZh() && !entry.i18n_stale && !!(entry.name_zh || entry.summary_zh)
   },
 
   displayName(entry) {
@@ -63,12 +64,6 @@ Alpine.store('plugins', {
     return entry.short_description || entry.description || ''
   },
 
-  displayDescription(entry) {
-    if (!entry) return ''
-    if (this.useZh(entry) && entry.description_zh) return entry.description_zh
-    return entry.description || ''
-  },
-
   // marketDescription 内置市场说明按界面语言取 i18n（plugins_market_desc_<市场ID>）；无对应键（用户自建市场）时回落到数据库原文。
   marketDescription(mp) {
     if (!mp) return ''
@@ -76,10 +71,6 @@ Alpine.store('plugins', {
     const key = 'plugins_market_desc_' + mp.id
     const text = i18n.t(key)
     return text === key ? (mp.description || '') : text
-  },
-
-  hasZh(entry) {
-    return !!(entry && (entry.name_zh || entry.summary_zh || entry.description_zh))
   },
 
   entryFacet(entry, key) {
@@ -329,6 +320,25 @@ Alpine.store('plugins', {
     this.resetVisible()
   },
 
+  get isCatalogSection() {
+    return ['plugin', 'skill', 'mcp', 'marketplace'].includes(this.section)
+  },
+
+  setSection(sec) {
+    this.section = sec
+    if (sec === 'expert' || sec === 'team') {
+      Alpine.store('experts')?.load()
+    } else {
+      this.setFilter(sec)
+      this.load()
+    }
+  },
+
+  openPluginTab() {
+    this.setSection('plugin')
+    Alpine.store('nav')?.navigate('plugins', { section: 'plugin' })
+  },
+
   // baseFiltered 类型 + 搜索 + 状态（不含分类），分类计数基于它。
   get baseFiltered() {
     let list = this.catalog
@@ -341,7 +351,6 @@ Alpine.store('plugins', {
         (e.publisher || '').toLowerCase().includes(q) ||
         (e.name_zh || '').toLowerCase().includes(q) ||
         (e.summary_zh || '').toLowerCase().includes(q) ||
-        (e.description_zh || '').toLowerCase().includes(q) ||
         (e.tags || []).some(t => t.toLowerCase().includes(q))
       )
     }
@@ -566,7 +575,7 @@ Alpine.store('plugins', {
   // 装成 mcp/skill 单体）返回 null，调用方据此决定是否显示「详情」入口。
   installedPluginFor(entry) {
     if (!entry) return null
-    return this.installedIndex[entry.id] || null
+    return this.installedIndex[entry.instance_id] || this.installedIndex[entry.id] || null
   },
 
   async syncMarketplaces(localOnly = false) {
@@ -675,8 +684,8 @@ Alpine.store('plugins', {
   async uninstall(entry) {
     this.uninstalling[entry.id] = true
     try {
-      // catalog_id 含 '/' 需 encode
-      const r = await fetch(`/v1/plugins/${encodeURIComponent(entry.id)}`, {
+      const sourceId = this.installedPluginFor(entry)?.catalog_id || entry.id
+      const r = await fetch(`/v1/plugins/${encodeURIComponent(sourceId)}`, {
         method: 'DELETE',
         headers: authHeaders(),
       })
@@ -952,9 +961,10 @@ Alpine.store('plugins', {
     if (row) { this.openDetail(row); return }
     this.showDetail = false
     this.entryDetail = entry
-    this.entryTab = 'overview'
+    this.entryTab = 'docs'
     this.resetDocState()
     this.showEntryDetail = true
+    this.loadDocumentation(entry)
   },
 
   switchEntryTab(tab) {
@@ -966,11 +976,11 @@ Alpine.store('plugins', {
 
   // ── 插件详情弹窗：setup / config / docs / apps / dependencies / agents / hooks / channels ──
 
-  // openDetail 声明了 setupTool 的插件默认打开「设置」页（ADR-0125），其余打开「配置」页。
+  // 扩展详情默认显示说明；设置入口传入的显式 tab 保持优先。
   openDetail(pluginRow, tab) {
     this.showEntryDetail = false
     this.detail = pluginRow
-    this.detailTab = tab || (pluginRow.setup?.tool ? 'setup' : 'config')
+    this.detailTab = tab || 'docs'
     this.detailData = { setup: null, config: null, apps: null, deps: null, agents: null, hooks: null, channels: null }
     this.detailConfigValues = {}
     this.detailConfigClear = {}
@@ -1021,8 +1031,8 @@ Alpine.store('plugins', {
   currentDocEntry() {
     if (this.showDetail && this.detail) {
       const catId = this.targetCatalogId(this.detail)
-      const found = this.catalog.find(e => e.id === catId || (catId && e.catalog_id === catId))
-      if (found) return found
+      const found = this.catalog.find(e => e.id === catId || (catId && e.catalog_id === catId) || e.legacy_catalog_ids?.includes(catId))
+      if (found) return { ...found, catalog_id: catId }
       return this.detail
     }
     if (this.showEntryDetail && this.entryDetail) {

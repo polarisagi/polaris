@@ -17,6 +17,7 @@ import (
 // CatalogSyncer 市场目录同步（marketplace.CatalogSync 实现；只经两家与 MCP Registry 的标准目录格式）。
 type CatalogSyncer interface {
 	Sync(ctx context.Context, mp protocol.Marketplace, localOnly bool) ([]types.ExtCatalogRow, error)
+	LegacyCatalogAliases() map[string]string
 }
 
 // indexCatalogRows 异步触发 FTS + 向量预计算（不阻塞同步主流程）。

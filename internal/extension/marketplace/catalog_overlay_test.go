@@ -64,8 +64,8 @@ func TestSanitizeOverlay(t *testing.T) {
 	if rows[0].Industries != `[]` {
 		t.Fatalf("empty facet must serialize as [], got %s", rows[0].Industries)
 	}
-	if n := len([]rune(rows[0].DescriptionZh)); n != overlayMaxDescRunes {
-		t.Fatalf("description must be truncated to %d runes, got %d", overlayMaxDescRunes, n)
+	if rows[0].DescriptionZh != "" || rows[0].DescriptionEn != "" {
+		t.Fatal("overlay must not store duplicate long README descriptions")
 	}
 	var parsed OverlayTaxonomy
 	if err := json.Unmarshal([]byte(tax), &parsed); err != nil || parsed.Values["topic"]["code"].Zh != "代码" {

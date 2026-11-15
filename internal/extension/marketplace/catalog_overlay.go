@@ -125,12 +125,13 @@ func SanitizeOverlay(idx *OverlayIndex) ([]types.ExtCatalogOverlayRow, string, e
 			continue
 		}
 		rows = append(rows, types.ExtCatalogOverlayRow{
-			CatalogID:     id,
-			SrcHash:       cleanText(e.H, 64),
-			NameZh:        cleanText(e.Zh.Name, overlayMaxNameRunes),
-			SummaryZh:     cleanText(e.Zh.Summary, overlayMaxSummaryRunes),
-			DescriptionZh: cleanText(e.Zh.Description, overlayMaxDescRunes),
-			DescriptionEn: cleanText(e.EnDescription, overlayMaxDescRunes),
+			CatalogID: id,
+			SrcHash:   cleanText(e.H, 64),
+			NameZh:    cleanText(e.Zh.Name, overlayMaxNameRunes),
+			SummaryZh: cleanText(e.Zh.Summary, overlayMaxSummaryRunes),
+			// 完整说明由文档服务按需读取；覆盖层只负责卡片短字段。
+			DescriptionZh: "",
+			DescriptionEn: "",
 			Topics:        facetJSON(e.Topic, known["topic"], overlayFacetMax("topic")),
 			Departments:   facetJSON(e.Department, known["department"], overlayFacetMax("department")),
 			Industries:    facetJSON(e.Industry, known["industry"], overlayFacetMax("industry")),

@@ -13,6 +13,7 @@ import (
 // CatalogInstaller 目录安装（marketplace.CatalogInstaller 实现）：来源取回、依赖先装、strict 组合与
 // 运行时绑定都在扩展层完成，本层只触发（ADR-0103 决策二/七）。
 type CatalogInstaller interface {
+	ResolveVersion(ctx context.Context, catalogID string) (string, error)
 	Install(ctx context.Context, req marketplace.CatalogInstallRequest) (string, error)
 	Upgrade(ctx context.Context, req marketplace.CatalogInstallRequest) error
 	InstallFromSource(ctx context.Context, req marketplace.SourceInstallRequest) error

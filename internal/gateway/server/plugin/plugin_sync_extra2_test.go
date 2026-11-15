@@ -19,6 +19,8 @@ func (s *stubCatalogSync) Sync(_ context.Context, mp protocol.Marketplace, _ boo
 	return []types.ExtCatalogRow{{ID: mp.ID + "/x"}}, nil
 }
 
+func (*stubCatalogSync) LegacyCatalogAliases() map[string]string { return nil }
+
 func TestHandleSyncMarketplaces(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {

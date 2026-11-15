@@ -58,7 +58,7 @@ function renderDocMarkdown(text, baseUrl) {
   if (!text) return ''
   try {
     const html = marked.parse(text)
-    return sanitizeHtml(html, { baseUrl, allowImages: false })
+    return sanitizeHtml(html, { baseUrl, allowImages: false, blockUnresolvedRelativeLinks: true })
   } catch {
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')
   }
@@ -154,7 +154,14 @@ document.addEventListener('DOMContentLoaded', () => {
     nav.page = mapped
     if (mapped === 'chat') {
       const chat = Alpine.store('chat')
-      if (!chat.sessionID && chat.messages.length === 0) Alpine.store('experts').load(true)
+      if (chat?.expertBinding) Alpine.store('experts')?.load()
+    } else if (mapped === 'plugins') {
+      const plugins = Alpine.store('plugins')
+      if (plugins?.section === 'expert' || plugins?.section === 'team') {
+        Alpine.store('experts')?.load()
+      } else {
+        plugins?.load()
+      }
     }
   })
 })

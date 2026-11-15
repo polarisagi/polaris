@@ -3,6 +3,8 @@ package skill
 import (
 	"context"
 	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -59,11 +61,158 @@ func newTestSQLiteRegistry(t *testing.T) *SQLiteRegistryImpl {
 			ext_type TEXT,
 			install_path TEXT
 		);
+		CREATE TABLE IF NOT EXISTS plugins (id TEXT PRIMARY KEY, catalog_id TEXT NOT NULL DEFAULT '');
 	`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return NewSQLiteRegistry(db)
+}
+
+func TestSQLiteRegistry_AliasDedupPrefersActiveAndCanonicalGetResolvesWinner(t *testing.T) {
+	reg := newTestSQLiteRegistry(t).WithCatalogAliases(map[string]string{
+		"polarisagi/polaris-official/polaris-knowledge-work-finance": "anthropic/knowledge-work-plugins/finance",
+	})
+	ctx := context.Background()
+	legacyDir := writeSkillAsset(t, "same")
+	canonicalDir := writeSkillAsset(t, "same")
+	_, err := reg.db.ExecContext(context.Background(), `INSERT INTO plugins(id,catalog_id) VALUES (?,?), (?,?)`, "legacy", "polarisagi/polaris-official/polaris-knowledge-work-finance", "canonical", "anthropic/knowledge-work-plugins/finance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, meta := range []types.SkillMeta{
+		{Name: "skill:polaris-knowledge-work-finance__forecast", Version: "1", Trust: types.TrustLocal, PluginID: "legacy", SkillDir: legacyDir, Instructions: "same instructions", Deprecated: true},
+		{Name: "skill:finance__forecast", Version: "2", Trust: types.TrustLocal, PluginID: "canonical", SkillDir: canonicalDir, Instructions: "same instructions"},
+	} {
+		if err := reg.Register(ctx, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := reg.List(ctx, types.SkillFilter{IncludeDeprecated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "skill:finance__forecast" {
+		t.Fatalf("active canonical source should win: %#v", list)
+	}
+	got, err := reg.Get(ctx, "skill:polaris-knowledge-work-finance__forecast", "1")
+	if err != nil {
+		t.Fatalf("legacy reference should resolve to active winner: %v", err)
+	}
+	if got.Name != "skill:finance__forecast" {
+		t.Fatalf("Get returned %q, want active canonical winner", got.Name)
+	}
+}
+
+func TestSQLiteRegistry_AliasDedupCanonicalGetResolvesLegacyNamespaceWinner(t *testing.T) {
+	reg := newTestSQLiteRegistry(t).WithCatalogAliases(map[string]string{
+		"polarisagi/polaris-official/polaris-knowledge-work-finance": "anthropic/knowledge-work-plugins/finance",
+	})
+	ctx := context.Background()
+	_, err := reg.db.ExecContext(context.Background(), `INSERT INTO plugins(id,catalog_id) VALUES (?,?), (?,?)`, "legacy", "polarisagi/polaris-official/polaris-knowledge-work-finance", "canonical", "anthropic/knowledge-work-plugins/finance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, meta := range []types.SkillMeta{
+		{Name: "skill:polaris-knowledge-work-finance__forecast", Version: "1", Trust: types.TrustLocal, PluginID: "legacy", SkillDir: writeSkillAsset(t, "same"), Instructions: "same instructions"},
+		{Name: "skill:finance__forecast", Version: "2", Trust: types.TrustLocal, PluginID: "canonical", SkillDir: writeSkillAsset(t, "same"), Instructions: "same instructions"},
+	} {
+		if err := reg.Register(ctx, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := reg.Get(ctx, "skill:finance__forecast", "2")
+	if err != nil {
+		t.Fatalf("canonical namespace should resolve verified winner: %v", err)
+	}
+	if got.Name != "skill:polaris-knowledge-work-finance__forecast" {
+		t.Fatalf("got %q, want retained legacy identity", got.Name)
+	}
+}
+
+func TestSQLiteRegistry_AliasDedupDoesNotHashSingleSourceAndKeepsChangedInstructions(t *testing.T) {
+	aliases := map[string]string{"polarisagi/polaris-official/polaris-knowledge-work-finance": "anthropic/knowledge-work-plugins/finance"}
+	t.Run("single source does not read assets", func(t *testing.T) {
+		reg := newTestSQLiteRegistry(t).WithCatalogAliases(aliases)
+		if _, err := reg.db.ExecContext(context.Background(), `INSERT INTO plugins(id,catalog_id) VALUES (?,?)`, "canonical", "anthropic/knowledge-work-plugins/finance"); err != nil {
+			t.Fatal(err)
+		}
+		badAsset := filepath.Join(t.TempDir(), "bad")
+		if err := os.Symlink(t.TempDir(), badAsset); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.Register(context.Background(), types.SkillMeta{Name: "skill:finance__forecast", Version: "1", Trust: types.TrustLocal, PluginID: "canonical", SkillDir: badAsset}); err != nil {
+			t.Fatal(err)
+		}
+		list, err := reg.List(context.Background(), types.SkillFilter{})
+		if err != nil || len(list) != 1 {
+			t.Fatalf("single source should remain visible without hashing assets: list=%#v err=%v", list, err)
+		}
+	})
+	t.Run("execution instructions are part of identity", func(t *testing.T) {
+		reg := newTestSQLiteRegistry(t).WithCatalogAliases(aliases)
+		if _, err := reg.db.ExecContext(context.Background(), `INSERT INTO plugins(id,catalog_id) VALUES (?,?), (?,?)`, "legacy", "polarisagi/polaris-official/polaris-knowledge-work-finance", "canonical", "anthropic/knowledge-work-plugins/finance"); err != nil {
+			t.Fatal(err)
+		}
+		for _, meta := range []types.SkillMeta{
+			{Name: "skill:polaris-knowledge-work-finance__forecast", Version: "1", Trust: types.TrustLocal, PluginID: "legacy", SkillDir: writeSkillAsset(t, "same"), Instructions: "instructions A"},
+			{Name: "skill:finance__forecast", Version: "2", Trust: types.TrustLocal, PluginID: "canonical", SkillDir: writeSkillAsset(t, "same"), Instructions: "instructions B"},
+		} {
+			if err := reg.Register(context.Background(), meta); err != nil {
+				t.Fatal(err)
+			}
+		}
+		list, err := reg.List(context.Background(), types.SkillFilter{})
+		if err != nil || len(list) != 2 {
+			t.Fatalf("different execution instructions must remain distinct: list=%#v err=%v", list, err)
+		}
+	})
+}
+
+func TestSQLiteRegistry_GetResolvesOnlyTrustedAliasNamespaces(t *testing.T) {
+	const legacy = "polarisagi/polaris-official/polaris-knowledge-work-finance"
+	const canonical = "anthropic/knowledge-work-plugins/finance"
+	aliases := map[string]string{legacy: canonical}
+	register := func(t *testing.T, catalogID, pluginID, skillName string) *SQLiteRegistryImpl {
+		t.Helper()
+		reg := newTestSQLiteRegistry(t).WithCatalogAliases(aliases)
+		if _, err := reg.db.ExecContext(context.Background(), `INSERT INTO plugins(id,catalog_id) VALUES (?,?)`, pluginID, catalogID); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.Register(context.Background(), types.SkillMeta{Name: skillName, Version: "1", Trust: types.TrustLocal, PluginID: pluginID, SkillDir: writeSkillAsset(t, "same"), Instructions: "same"}); err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+	t.Run("canonical installed old namespace resolves", func(t *testing.T) {
+		reg := register(t, canonical, "canonical", "skill:finance__forecast")
+		got, err := reg.Get(context.Background(), "skill:polaris-knowledge-work-finance__forecast", "")
+		if err != nil || got == nil || got.Name != "skill:finance__forecast" {
+			t.Fatalf("got=%#v err=%v", got, err)
+		}
+	})
+	t.Run("legacy installed canonical namespace resolves", func(t *testing.T) {
+		reg := register(t, legacy, "legacy", "skill:polaris-knowledge-work-finance__forecast")
+		got, err := reg.Get(context.Background(), "skill:finance__forecast", "")
+		if err != nil || got == nil || got.Name != "skill:polaris-knowledge-work-finance__forecast" {
+			t.Fatalf("got=%#v err=%v", got, err)
+		}
+	})
+	t.Run("foreign provider does not resolve", func(t *testing.T) {
+		reg := register(t, "community/provider/finance", "foreign", "skill:finance__forecast")
+		if got, err := reg.Get(context.Background(), "skill:polaris-knowledge-work-finance__forecast", ""); err == nil || got != nil {
+			t.Fatalf("foreign provider resolved: got=%#v err=%v", got, err)
+		}
+	})
+}
+
+func writeSkillAsset(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestSQLiteRegistry(t *testing.T) {

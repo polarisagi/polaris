@@ -5,14 +5,31 @@
     <div class="mb-6 border-b border-base-300 pb-4">
       <h2 class="sr-only" x-text="$store.i18n.t('plugins_title')"></h2>
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" class="tabs tabs-border flex-wrap h-auto" :aria-label="$store.i18n.t('plugins_type_tabs')">
-          <button role="tab" class="tab text-base font-medium" :aria-selected="$store.plugins.filter === 'plugin'" :class="{ 'tab-active': $store.plugins.filter === 'plugin' }" @click="$store.plugins.setFilter('plugin')" x-text="'📦 ' + $store.i18n.t('plugins_tab_plugin')"></button>
-          <button role="tab" class="tab text-base font-medium" :aria-selected="$store.plugins.filter === 'skill'" :class="{ 'tab-active': $store.plugins.filter === 'skill' }" @click="$store.plugins.setFilter('skill')" x-text="'⚡ ' + $store.i18n.t('plugins_tab_skill')"></button>
-          <button role="tab" class="tab text-base font-medium" :aria-selected="$store.plugins.filter === 'mcp'" :class="{ 'tab-active': $store.plugins.filter === 'mcp' }" @click="$store.plugins.setFilter('mcp')" x-text="'🔌 ' + $store.i18n.t('plugins_tab_mcp')"></button>
-          <button role="tab" class="tab text-base font-medium" :aria-selected="$store.plugins.filter === 'marketplace'" :class="{ 'tab-active': $store.plugins.filter === 'marketplace' }" @click="$store.plugins.setFilter('marketplace')" x-text="'🛒 ' + $store.i18n.t('plugins_tab_marketplace')"></button>
+        <div role="tablist" class="tabs tabs-boxed flex-wrap h-auto" :aria-label="$store.i18n.t('plugins_type_tabs')">
+          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'expert' }" @click="$store.plugins.setSection('expert')" x-text="'👤 ' + $store.i18n.t('plugins_tab_expert')"></a>
+          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'team' }" @click="$store.plugins.setSection('team')" x-text="'👥 ' + $store.i18n.t('plugins_tab_team')"></a>
+          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'plugin' }" @click="$store.plugins.setSection('plugin')" x-text="'📦 ' + $store.i18n.t('plugins_tab_plugin')"></a>
+          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'skill' }" @click="$store.plugins.setSection('skill')" x-text="'⚡ ' + $store.i18n.t('plugins_tab_skill')"></a>
+          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'mcp' }" @click="$store.plugins.setSection('mcp')" x-text="'🔌 ' + $store.i18n.t('plugins_tab_mcp')"></a>
+          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'marketplace' }" @click="$store.plugins.setSection('marketplace')" x-text="'🛒 ' + $store.i18n.t('plugins_tab_marketplace')"></a>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <!-- 专家/专家团控制区 -->
+        <div x-show="!$store.plugins.isCatalogSection" class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <label for="store-experts-search" class="input input-bordered input-sm flex items-center gap-2 w-full sm:w-56">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" class="w-4 h-4 opacity-70"><path fill-rule="evenodd" d="M9.965 11.026a5 5 0 1 1 1.06-1.06l2.755 2.754a.75.75 0 1 1-1.06 1.06l-2.755-2.754ZM10.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z" clip-rule="evenodd" /></svg>
+            <input id="store-experts-search" name="store-experts-search" type="search" class="grow" :placeholder="$store.i18n.t('experts_search')"
+                   x-model="$store.plugins.section === 'expert' ? $store.experts.expertQuery : $store.experts.teamQuery" />
+          </label>
+          <button type="button" class="btn btn-sm btn-ghost border border-base-300" @click="$store.experts.load(true)" :disabled="$store.experts.loading">
+            <span x-show="$store.experts.loading" class="loading loading-spinner loading-xs"></span>
+            <span x-show="!$store.experts.loading">⟳</span>
+            <span x-text="$store.i18n.t('experts_refresh')"></span>
+          </button>
+        </div>
+
+        <!-- 目录类子页（插件/技能/连接器/市场）控制区 -->
+        <div x-show="$store.plugins.isCatalogSection" class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <label for="store-plugins-search" class="input input-bordered input-sm flex items-center gap-2 w-full sm:w-52">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" class="w-4 h-4 opacity-70"><path fill-rule="evenodd" d="M9.965 11.026a5 5 0 1 1 1.06-1.06l2.755 2.754a.75.75 0 1 1-1.06 1.06l-2.755-2.754ZM10.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z" clip-rule="evenodd" /></svg>
             <input id="store-plugins-search" name="store-plugins-search" type="search" class="grow" :placeholder="$store.plugins.filter === 'marketplace' ? $store.i18n.t('plugins_search_marketplace') : `${$store.i18n.t('plugins_search_prefix')}${$store.plugins.typeLabel($store.plugins.filter)}...`" x-model="$store.plugins.search" @input="$store.plugins.resetVisible()" />
@@ -52,8 +69,73 @@
       </div>
     </div>
 
+    <!-- Expert & Team Content Area -->
+    <div x-show="!$store.plugins.isCatalogSection" class="relative min-h-[400px]">
+      <!-- Loading State -->
+      <div x-show="$store.experts.loading" class="flex flex-col items-center justify-center py-20 text-base-content/60">
+        <span class="loading loading-spinner loading-lg mb-4 text-primary"></span>
+        <p x-text="$store.i18n.t('experts_loading')"></p>
+      </div>
+
+      <!-- Error State -->
+      <div x-show="!$store.experts.loading && $store.experts.error" class="alert alert-warning mb-4 py-3 text-sm flex justify-between items-center" x-cloak>
+        <div class="flex items-center gap-2">
+          <span>⚠️</span>
+          <span x-text="$store.experts.error"></span>
+        </div>
+        <button type="button" class="btn btn-xs btn-outline" @click="$store.experts.load(true)" x-text="$store.i18n.t('ui_retry')"></button>
+      </div>
+
+      <!-- Empty State: Not installed -->
+      <div x-show="!$store.experts.loading && !$store.experts.error && ($store.plugins.section === 'expert' ? !$store.experts.hasExperts : !$store.experts.hasTeams)"
+           class="flex flex-col items-center justify-center py-20 text-base-content/60 bg-base-200/50 rounded-box border border-dashed border-base-300 p-8 text-center" x-cloak>
+        <div class="text-4xl mb-4 opacity-50" x-text="$store.plugins.section === 'expert' ? '👤' : '👥'"></div>
+        <p class="text-base text-base-content/70 max-w-md" x-text="$store.plugins.section === 'expert' ? $store.i18n.t('experts_empty') : $store.i18n.t('experts_teams_empty')"></p>
+        <button type="button" class="btn btn-sm btn-primary mt-4" @click="$store.plugins.setSection('plugin')" x-text="$store.i18n.t('experts_browse_plugins')"></button>
+      </div>
+
+      <!-- Empty State: No search results -->
+      <div x-show="!$store.experts.loading && !$store.experts.error && ($store.plugins.section === 'expert' ? ($store.experts.hasExperts && $store.experts.expertList.length === 0) : ($store.experts.hasTeams && $store.experts.teamList.length === 0))"
+           class="py-16 text-center text-sm text-base-content/50" x-cloak>
+        <p x-text="$store.i18n.t('experts_no_results')"></p>
+      </div>
+
+      <!-- Experts/Teams Grid -->
+      <div x-show="!$store.experts.loading && !$store.experts.error" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <template x-for="expert in ($store.plugins.section === 'expert' ? $store.experts.expertList : $store.experts.teamList)" :key="expert.plugin_id + ':' + expert.id">
+          <article class="card border border-base-300 bg-base-200/70 shadow-sm transition-colors hover:border-primary/50 flex flex-col">
+            <div class="card-body gap-3 p-4 flex flex-col h-full">
+              <div class="flex items-start justify-between gap-2">
+                <span class="badge badge-outline" x-text="expert.type === 'team' ? $store.i18n.t('experts_team') : $store.i18n.t('experts_role')"></span>
+                <span class="max-w-[55%] truncate text-xs text-base-content/45" :title="expert.plugin_name" x-text="expert.plugin_name"></span>
+              </div>
+              <div class="flex-1">
+                <h3 class="font-bold text-base-content text-base" x-text="$store.experts.text(expert.displayName)"></h3>
+                <p class="mt-1 text-sm text-base-content/60 line-clamp-3" :title="$store.experts.text(expert.description)" x-text="$store.experts.text(expert.description)"></p>
+              </div>
+              <div x-show="expert.type === 'team' && expert.members && expert.members.length" class="flex flex-wrap gap-1.5 items-center">
+                <span class="text-xs text-base-content/45" x-text="$store.i18n.t('experts_members')"></span>
+                <template x-for="member in expert.members" :key="member">
+                  <span class="badge badge-ghost badge-sm" x-text="member"></span>
+                </template>
+              </div>
+              <div x-show="expert.quickPrompts && expert.quickPrompts.length" class="flex flex-col gap-1.5 my-1">
+                <template x-for="(prompt, index) in expert.quickPrompts" :key="index">
+                  <button type="button" class="btn btn-ghost btn-xs h-auto min-h-8 justify-start whitespace-normal text-left font-normal bg-base-100 hover:bg-base-300"
+                          @click.stop="$store.experts.start(expert, $store.experts.text(prompt))"
+                          :disabled="$store.experts.starting" x-text="$store.experts.text(prompt)"></button>
+                </template>
+              </div>
+              <button type="button" class="btn btn-sm btn-outline mt-auto w-full" @click="$store.experts.start(expert)"
+                      :disabled="$store.experts.starting" x-text="$store.i18n.t('experts_start')"></button>
+            </div>
+          </article>
+        </template>
+      </div>
+    </div>
+
     <!-- Content Area -->
-    <div class="relative min-h-[400px]">
+    <div x-show="$store.plugins.isCatalogSection" class="relative min-h-[400px]">
       
       <!-- Loading State -->
       <div x-show="$store.plugins.loading" class="flex flex-col items-center justify-center py-20 text-base-content/60 absolute inset-0 z-10 bg-base-100/50 backdrop-blur-sm">
@@ -165,6 +247,7 @@
                   </h3>
                   <p class="text-sm text-base-content/60 line-clamp-2 min-h-[2.5rem] mt-0.5" :title="entry.description" x-text="$store.plugins.displaySummary(entry)"></p>
                   <p x-show="$store.plugins.isZh() && entry.i18n_stale" class="text-[10px] text-warning mt-0.5" x-text="$store.i18n.t('plugins_i18n_stale')"></p>
+                  <p x-show="entry.source_conflict" class="text-xs text-warning mt-1" x-text="$store.i18n.t('plugins_source_conflict')"></p>
                 </div>
                 <!-- 动作区 -->
                 <div class="shrink-0" @click.stop>
@@ -189,7 +272,7 @@
                         <li>
                           <button type="button" class="text-error" :disabled="!!$store.plugins.uninstalling[entry.id]" @click.stop="$store.plugins.uninstall(entry)">
                             <span x-show="$store.plugins.uninstalling[entry.id]" class="loading loading-spinner loading-xs"></span>
-                            <span x-show="!$store.plugins.uninstalling[entry.id]" x-text="$store.i18n.t('plugins_uninstall')"></span>
+                            <span x-show="!$store.plugins.uninstalling[entry.id]" x-text="$store.i18n.t(entry.source_conflict ? 'plugins_remove_legacy_source' : 'plugins_uninstall')"></span>
                           </button>
                         </li>
                       </ul>
@@ -291,7 +374,7 @@
                   <template x-if="entry.update_available && entry.instance_id">
                     <button type="button" class="btn btn-xs btn-warning text-warning-content hover:brightness-110"
                             :title="$store.i18n.t('plugins_update_available')"
-                            :disabled="!!$store.plugins.installing[entry.id] || !!$store.plugins.uninstalling[entry.id]"
+                            :disabled="entry.source_conflict || !!$store.plugins.installing[entry.id] || !!$store.plugins.uninstalling[entry.id]"
                             @click.stop="$store.plugins.upgrade(entry)">
                       <span x-show="$store.plugins.installing[entry.id] || $store.plugins.uninstalling[entry.id]" class="loading loading-spinner loading-xs"></span>
                       <span x-show="!($store.plugins.installing[entry.id] || $store.plugins.uninstalling[entry.id])" x-text="$store.i18n.t('plugins_upgrade')"></span>
@@ -527,12 +610,8 @@
         <div class="max-h-[55vh] overflow-y-auto pr-1">
           <!-- 概览选项卡 -->
           <div x-show="$store.plugins.entryTab === 'overview'">
-            <p class="text-sm text-base-content/80 whitespace-pre-line break-words" x-text="$store.plugins.displayDescription($store.plugins.entryDetail) || $store.i18n.t('plugins_entry_no_desc')"></p>
+            <p class="text-sm text-base-content/80 whitespace-pre-line break-words" x-text="$store.plugins.displaySummary($store.plugins.entryDetail) || $store.i18n.t('plugins_entry_no_desc')"></p>
             <p x-show="$store.plugins.entryDetail?.i18n_stale && $store.plugins.isZh()" class="text-xs text-warning mt-1" x-text="$store.i18n.t('plugins_i18n_stale')"></p>
-            <details x-show="$store.plugins.entryDetail && $store.plugins.useZh($store.plugins.entryDetail) && $store.plugins.entryDetail.description" class="mt-2">
-              <summary class="text-xs opacity-60 cursor-pointer" x-text="$store.i18n.t('plugins_original')"></summary>
-              <p class="text-xs text-base-content/70 whitespace-pre-line break-words mt-1" x-text="$store.plugins.entryDetail?.description"></p>
-            </details>
             <!-- 试试看：在描述后、分类徽标前（若已安装且有快捷提示时展示） -->
             <template x-if="$store.plugins.entryDetail && ($store.plugins.promptsFor($store.plugins.entryDetail) || []).length > 0">
               <div class="mt-3">
@@ -574,6 +653,9 @@
           <!-- 说明选项卡 -->
           <div x-show="$store.plugins.entryTab === 'docs'">
             <div class="flex flex-col gap-3 min-h-[240px]">
+              <div x-show="$store.plugins.currentDocEntry()?.component_policy === 'skills_only'" class="alert alert-info text-xs py-2.5 px-3 rounded-xl">
+                <span x-text="$store.i18n.t('plugin_doc_skills_only_notice')"></span>
+              </div>
               <!-- Toolbar: 语言切换与元数据徽标 -->
               <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-base-100 rounded-xl border border-base-300 text-xs">
                 <div class="flex items-center gap-1.5" role="group" :aria-label="$store.i18n.t('plugins_type_tabs')">
@@ -604,6 +686,9 @@
                   </template>
                   <template x-if="$store.plugins.doc?.source?.kind === 'skill'">
                     <span class="badge badge-ghost badge-xs" x-text="$store.i18n.t('plugin_doc_skill_reference')"></span>
+                  </template>
+                  <template x-if="$store.plugins.doc?.resolved_locale === 'source'">
+                    <span class="badge badge-ghost badge-xs" x-text="$store.i18n.t('plugin_doc_source_language_unknown')"></span>
                   </template>
                   <template x-if="$store.plugins.doc?.source?.url">
                     <a :href="$store.plugins.doc.source.url" target="_blank" rel="noopener noreferrer"
@@ -843,6 +928,9 @@
           <!-- Docs：说明文档 -->
           <div x-show="$store.plugins.detailTab === 'docs'">
             <div class="flex flex-col gap-3 min-h-[240px]">
+              <div x-show="$store.plugins.currentDocEntry()?.component_policy === 'skills_only'" class="alert alert-info text-xs py-2.5 px-3 rounded-xl">
+                <span x-text="$store.i18n.t('plugin_doc_skills_only_notice')"></span>
+              </div>
               <!-- Toolbar: 语言切换与元数据徽标 -->
               <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-base-100 rounded-xl border border-base-300 text-xs">
                 <div class="flex items-center gap-1.5" role="group" :aria-label="$store.i18n.t('plugins_type_tabs')">

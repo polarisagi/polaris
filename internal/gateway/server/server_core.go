@@ -465,6 +465,9 @@ func (s *Server) SetSubagentRunner(r chat.SubagentRunner) {
 func (s *Server) SetCatalogServices(sync plugin.CatalogSyncer, installer plugin.CatalogInstaller) {
 	if s.pluginHandler != nil {
 		s.pluginHandler.CatalogSync, s.pluginHandler.Catalog = sync, installer
+		if sync != nil && s.pluginHandler.DocLocator != nil {
+			s.pluginHandler.DocLocator.WithCatalogAliases(sync.LegacyCatalogAliases())
+		}
 	}
 }
 

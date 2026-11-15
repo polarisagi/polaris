@@ -90,6 +90,11 @@ type RegistryEntry struct {
 	AllowCrossDeps []string `json:"allow_cross_deps,omitempty" yaml:"-"`
 	// SourceDir 技能条目在市场缓存中的目录（绝对路径）。
 	SourceDir string `json:"source_dir,omitempty" yaml:"-"`
+	// ComponentPolicy 只读目录展示策略；安装器必须从可信内置配置独立读取。
+	ComponentPolicy     string   `json:"component_policy,omitempty" yaml:"-"`
+	LegacyCatalogIDs    []string `json:"legacy_catalog_ids,omitempty" yaml:"-"`
+	SourceConflict      bool     `json:"source_conflict,omitempty" yaml:"-"`
+	ConflictInstanceIDs []string `json:"conflict_instance_ids,omitempty" yaml:"-"`
 
 	// ── 目录覆盖层（ADR-0123）：网关读目录时按 catalog_id 运行时叠加，不进 payload ──────────
 	// NameZh / SummaryZh / DescriptionZh 中文名称、一句话摘要、中文说明（可空）。
@@ -120,6 +125,9 @@ type Marketplace struct {
 	Enabled     int    `json:"enabled" yaml:"enabled"`
 	SortOrder   int    `json:"sort_order" yaml:"sort_order"` // 展示排序权重，值越小越靠前
 	CreatedAt   string `json:"created_at" yaml:"created_at"`
+	// ComponentPolicy 仅由内置来源配置提供；技能专用市场不得安装其他组件。
+	ComponentPolicy string            `json:"component_policy,omitempty" yaml:"component_policy,omitempty"`
+	CatalogAliases  map[string]string `json:"catalog_aliases,omitempty" yaml:"catalog_aliases,omitempty"`
 }
 
 // PluginInstallRequest 一键安装请求体。
@@ -151,4 +159,6 @@ type ExtensionInstallRequest struct {
 	LocalPath   string
 	// MarketplaceEntry 从市场安装插件时的条目（pluginspec.MarketplaceEntry JSON），按 strict 规则与插件清单组合。
 	MarketplaceEntry json.RawMessage
+	ComponentPolicy  string
+	SkillNamespace   string
 }

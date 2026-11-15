@@ -32,8 +32,10 @@ func NewSourceFetcher(httpClient network.SafeHTTPClient, tmpDir string) *SourceF
 
 // Fetched 取回结果：Dir 为插件根；Version 为可比较的来源版本（npm 版本 / git 标签版本），可空。
 type Fetched struct {
-	Dir     string
-	Version string
+	Dir            string
+	Version        string
+	Revision       string
+	RootLegalFiles map[string][]byte
 }
 
 // Fetch 把 src 取回到全新目录 destDir。ref 覆盖来源自身的 ref（依赖版本解析选中的标签）。
@@ -58,6 +60,33 @@ func (f *SourceFetcher) Fetch(ctx context.Context, src pluginspec.PluginSource, 
 	return Fetched{}, apperr.New(apperr.CodeInvalidInput, "marketplace: unsupported plugin source "+src.Type)
 }
 
+// GetTrustedRelative binds a relative package's revision and root legal files
+// to the same configured git marketplace checkout.
+func (f *SourceFetcher) GetTrustedRelative(src pluginspec.PluginSource, repoRoot, destDir string) (Fetched, error) {
+	if src.Type != pluginspec.SourceRelative {
+		return Fetched{}, apperr.New(apperr.CodeInvalidInput, "marketplace: expected relative source")
+	}
+	sub := src.Path
+	if !filepath.IsAbs(sub) {
+		sub = filepath.Join(repoRoot, filepath.FromSlash(sub))
+	}
+	rel, err := filepath.Rel(repoRoot, sub)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return Fetched{}, apperr.New(apperr.CodeInvalidInput, "marketplace: relative source escapes trusted checkout")
+	}
+	if _, err := os.Stat(filepath.Join(repoRoot, ".git")); err != nil {
+		return Fetched{}, apperr.New(apperr.CodeForbidden, "marketplace: trusted relative source has no git provenance")
+	}
+	legal, err := readRootLegalFiles(repoRoot)
+	if err != nil {
+		return Fetched{}, err
+	}
+	if err := copyTree(sub, destDir); err != nil {
+		return Fetched{}, err
+	}
+	return Fetched{Dir: destDir, Revision: downloader.GitHeadHash(repoRoot), RootLegalFiles: legal}, nil
+}
+
 // gitURL git-subdir 的 url 接受 GitHub owner/repo 简写（Claude 规则）。
 func gitURL(u string) string {
 	if !strings.Contains(u, "://") && strings.Count(u, "/") == 1 {
@@ -72,10 +101,11 @@ func (f *SourceFetcher) fetchGit(ctx context.Context, repoURL, ref, sha, subdir,
 		if err := downloader.GitFetchRevision(ctx, validator, repoURL, ref, sha, destDir); err != nil {
 			return Fetched{}, apperr.Wrap(apperr.CodeOf(err), "marketplace: git source", err)
 		}
+		revision := downloader.GitHeadHash(destDir)
 		if err := os.RemoveAll(filepath.Join(destDir, ".git")); err != nil {
 			return Fetched{}, apperr.Wrap(apperr.CodeInternal, "marketplace: strip .git", err)
 		}
-		return Fetched{Dir: destDir, Version: tagVersion(ref)}, nil
+		return Fetched{Dir: destDir, Version: tagVersion(ref), Revision: revision}, nil
 	}
 	work, err := os.MkdirTemp(f.tmpDir, "git-subdir-*")
 	if err != nil {
@@ -90,7 +120,42 @@ func (f *SourceFetcher) fetchGit(ctx context.Context, repoURL, ref, sha, subdir,
 	if rel, err := filepath.Rel(clone, sub); err != nil || strings.HasPrefix(rel, "..") {
 		return Fetched{}, apperr.New(apperr.CodeInvalidInput, "marketplace: git-subdir path escapes the repository")
 	}
-	return Fetched{Dir: destDir, Version: tagVersion(ref)}, copyTree(sub, destDir)
+	legalFiles, err := readRootLegalFiles(clone)
+	if err != nil {
+		return Fetched{}, err
+	}
+	if err := copyTree(sub, destDir); err != nil {
+		return Fetched{}, err
+	}
+	return Fetched{Dir: destDir, Version: tagVersion(ref), Revision: downloader.GitHeadHash(clone), RootLegalFiles: legalFiles}, nil
+}
+
+func readRootLegalFiles(root string) (map[string][]byte, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, apperr.Wrap(apperr.CodeInternal, "marketplace: inspect repository legal files", err)
+	}
+	out := map[string][]byte{}
+	for _, entry := range entries {
+		name := strings.ToUpper(entry.Name())
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || (!strings.HasPrefix(name, "LICENSE") && !strings.HasPrefix(name, "NOTICE")) {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		info, err := entry.Info()
+		if err != nil {
+			return nil, apperr.Wrap(apperr.CodeInternal, "marketplace: inspect legal file", err)
+		}
+		if info.Size() > 1<<20 {
+			return nil, apperr.New(apperr.CodeResourceExhausted, "marketplace: root legal file exceeds size limit")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, apperr.Wrap(apperr.CodeInternal, "marketplace: read legal file", err)
+		}
+		out[entry.Name()] = data
+	}
+	return out, nil
 }
 
 // tagVersion 依赖解析选中的 "<name>--v<version>" 标签中的版本。

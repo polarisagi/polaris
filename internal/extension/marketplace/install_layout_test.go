@@ -17,8 +17,8 @@ import (
 
 func TestInstallDir_MapsIdentityAndRejectsEscape(t *testing.T) {
 	root := t.TempDir()
-	got, err := InstallDir(root, "polarisagi/polaris-plugins-official/polaris-browser-bridge")
-	want := filepath.Join(root, "installed", "polarisagi", "polaris-plugins-official", "polaris-browser-bridge")
+	got, err := InstallDir(root, "polarisagi/polaris-official/polaris-browser-bridge")
+	want := filepath.Join(root, "installed", "polarisagi", "polaris-official", "polaris-browser-bridge")
 	if err != nil || got != want {
 		t.Fatalf("got %q %v, want %q", got, err, want)
 	}
@@ -36,8 +36,8 @@ func TestInstallDir_MapsIdentityAndRejectsEscape(t *testing.T) {
 }
 
 func TestInstanceID_DeterministicPerIdentity(t *testing.T) {
-	a := InstanceID("polaris-browser-bridge", "polarisagi/polaris-plugins-official/polaris-browser-bridge")
-	if a != InstanceID("polaris-browser-bridge", "polarisagi/polaris-plugins-official/polaris-browser-bridge") {
+	a := InstanceID("polaris-browser-bridge", "polarisagi/polaris-official/polaris-browser-bridge")
+	if a != InstanceID("polaris-browser-bridge", "polarisagi/polaris-official/polaris-browser-bridge") {
 		t.Fatal("same identity must yield same ID")
 	}
 	if a == InstanceID("polaris-browser-bridge", "other/mkt/polaris-browser-bridge") {

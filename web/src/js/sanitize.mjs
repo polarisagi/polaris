@@ -189,7 +189,9 @@ export function sanitizeHtml(rawHtml, options = {}) {
 
         // Special check for a[href]
         if (tag === 'a' && name === 'href') {
-          const safeUrl = sanitizeUrl(attr.value, options.baseUrl)
+          const raw = attr.value.trim()
+          const unresolvedRelative = options.blockUnresolvedRelativeLinks === true && !options.baseUrl && !raw.startsWith('#') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)
+          const safeUrl = unresolvedRelative ? null : sanitizeUrl(raw, options.baseUrl)
           if (safeUrl) {
             node.setAttribute('href', safeUrl)
           } else {

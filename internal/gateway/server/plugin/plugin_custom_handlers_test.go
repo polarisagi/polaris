@@ -125,6 +125,10 @@ type recordingSourceInstaller struct {
 	done chan marketplace.SourceInstallRequest
 }
 
+func (r *recordingSourceInstaller) ResolveVersion(context.Context, string) (string, error) {
+	return "", nil
+}
+
 func (r *recordingSourceInstaller) Install(context.Context, marketplace.CatalogInstallRequest) (string, error) {
 	return "", nil
 }

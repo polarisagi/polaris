@@ -1,5 +1,39 @@
 <div x-show="$store.nav.page === 'automation'" x-cloak class="flex-1 overflow-y-auto min-h-0 p-4 sm:p-6 bg-base-100"
-  x-data="{ tab: 'routine', _cronLoaded: false, _approvalsLoaded: false, _wfLoaded: false }">
+  x-data="{
+    tab: 'routine',
+    _cronLoaded: false,
+    _approvalsLoaded: false,
+    _wfLoaded: false,
+    handleIntent(intent) {
+      if (!intent) return
+      if (intent.tab === 'routine') {
+        this.tab = 'routine'
+        if (!this._cronLoaded) { $store.cron.load(); this._cronLoaded = true }
+        if (intent.action === 'create') {
+          this.$nextTick(() => $store.cron.openCreate())
+        }
+      } else if (intent.tab === 'workflow') {
+        this.tab = 'workflow'
+        if (!this._wfLoaded) { $store.workflow.load(); this._wfLoaded = true }
+        if (intent.action === 'create') {
+          this.$nextTick(() => $store.workflow.openCreate())
+        }
+      }
+    },
+    init() {
+      window.addEventListener('open-automation-intent', (e) => this.handleIntent(e.detail))
+      this.$watch('$store.nav.automationIntent', (intent) => {
+        if (intent && $store.nav.page === 'automation') {
+          this.handleIntent(intent)
+        }
+      })
+      this.$watch('$store.nav.page', (p) => {
+        if (p === 'automation' && $store.nav.automationIntent) {
+          this.handleIntent($store.nav.automationIntent)
+        }
+      })
+    }
+  }">
   <div class="max-w-4xl mx-auto w-full flex flex-col">
     <div class="mb-6 border-b border-base-300 pb-4">
       <h2 class="text-2xl font-bold text-base-content mb-4" x-text="$store.i18n.t('nav_automation')"></h2>

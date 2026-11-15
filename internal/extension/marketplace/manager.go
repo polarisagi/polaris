@@ -272,6 +272,8 @@ func (m *Manager) CompleteInstall(ctx context.Context, req protocol.ExtensionIns
 		Config:    req.Config,
 
 		MarketplaceEntry: req.MarketplaceEntry,
+		ComponentPolicy:  req.ComponentPolicy,
+		SkillNamespace:   req.SkillNamespace,
 	}
 	// GR-8-007：FSM 失败（实例已被置 failed）必须向上返回。
 	if _, err := m.installFSM.Install(ctx, reqFSM, types.ExtType(req.ExtType)); err != nil {

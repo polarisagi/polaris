@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 
 	"github.com/polarisagi/polaris/internal/protocol"
 )
 
 // installedInstance 目录条目叠加用的已安装实例信息。
 type installedInstance struct {
-	ID      string // extension_instances.id，原地升级接口 POST /v1/plugins/{id}/upgrade 用它定位
-	Version string // installed_version；ADR-0124 之前的安装为空
+	ID        string // extension_instances.id，原地升级接口 POST /v1/plugins/{id}/upgrade 用它定位
+	Version   string // installed_version；ADR-0124 之前的安装为空
+	CatalogID string
 }
 
 // GetInstalledCatalogIDs 返回所有已安装的 catalog_id 到实例信息的映射。
@@ -26,10 +28,9 @@ func (h *PluginHandler) GetInstalledCatalogIDs(ctx context.Context) map[string]i
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var cid string
 		var inst installedInstance
-		if rows.Scan(&cid, &inst.ID, &inst.Version) == nil {
-			installed[cid] = inst
+		if rows.Scan(&inst.CatalogID, &inst.ID, &inst.Version) == nil {
+			installed[inst.CatalogID] = inst
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -98,12 +99,35 @@ func (h *PluginHandler) AppendCachedCatalogs(ctx context.Context, result []proto
 		if err := json.Unmarshal([]byte(payload), &entry); err != nil {
 			continue
 		}
-		if inst, ok := installed[entry.ID]; ok {
+		matches := make([]installedInstance, 0, 1+len(entry.LegacyCatalogIDs))
+		if current, found := installed[entry.ID]; found {
+			matches = append(matches, current)
+		}
+		for _, legacyID := range entry.LegacyCatalogIDs {
+			if legacy, found := installed[legacyID]; found {
+				matches = append(matches, legacy)
+			}
+		}
+		if len(matches) > 0 {
+			// 优先保留旧包装实例的显示身份，方便它走原地升级迁移并保留技能命名空间。
+			inst := matches[0]
+			for _, candidate := range matches {
+				if slices.Contains(entry.LegacyCatalogIDs, candidate.CatalogID) {
+					inst = candidate
+					break
+				}
+			}
 			entry.Installed = true
 			entry.InstanceID = inst.ID
 			entry.InstalledVersion = inst.Version
 			// 已装版本未知（历史安装）也提示升级：原地升级会回写版本，之后即恢复正常比较。
 			entry.UpdateAvailable = entry.Version != "" && inst.Version != entry.Version
+			entry.SourceConflict = len(matches) > 1
+			if entry.SourceConflict {
+				for _, candidate := range matches {
+					entry.ConflictInstanceIDs = append(entry.ConflictInstanceIDs, candidate.ID)
+				}
+			}
 		} else {
 			entry.Installed = false
 		}

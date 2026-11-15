@@ -140,3 +140,54 @@ func TestCatalog_SyncAndInstallWithDependencies(t *testing.T) {
 		t.Fatalf("skill registered: %v", skillReg.names)
 	}
 }
+
+func TestKnowledgeWorkAliasIdentityConflicts(t *testing.T) {
+	const legacyData = "polarisagi/polaris-official/polaris-knowledge-work-data"
+	const legacyFinance = "polarisagi/polaris-official/polaris-knowledge-work-finance"
+	const dataID = "anthropic/knowledge-work-plugins/data"
+	const financeID = "anthropic/knowledge-work-plugins/finance"
+	source := protocol.Marketplace{ID: KnowledgeWorkPluginsMarketplaceID, RepoURL: "https://github.com/anthropics/knowledge-work-plugins", ComponentPolicy: ComponentPolicySkillsOnly,
+		CatalogAliases: map[string]string{legacyData: dataID, legacyFinance: financeID}}
+
+	newInstaller := func(t *testing.T, catalogID, instanceID string) (*CatalogInstaller, context.Context, func()) {
+		t.Helper()
+		ctx := context.Background()
+		storeDB, err := store.OpenSQLite(filepath.Join(t.TempDir(), "aliases.db"), schema.FS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		extRepo := repo.NewSQLiteExtensionRepository(storeDB.DB())
+		sync := NewCatalogSync(extRepo, nil, network.NewSafeHTTPClient(nil), t.TempDir())
+		sync.trusted = map[string]protocol.Marketplace{source.ID: source}
+		installer := NewCatalogInstaller(nil, extRepo, nil, sync, t.TempDir())
+		if instanceID != "" {
+			_, err = storeDB.DB().Exec(`INSERT INTO extension_instances(id,ext_type,origin,catalog_id,name,installed_version,trust_tier,runtime_id,config,status) VALUES(?,?,?,?,?,?,?,?,?,?)`, instanceID, "plugin", "marketplace", catalogID, catalogID, "", 3, "", "{}", "installed")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return installer, ctx, func() { _ = storeDB.Close() }
+	}
+
+	t.Run("different packages coexist", func(t *testing.T) {
+		inst, ctx, closeDB := newInstaller(t, financeID, "finance-instance")
+		defer closeDB()
+		if err := inst.rejectDuplicateAliasInstall(ctx, dataID, "data-instance"); err != nil {
+			t.Fatalf("data and finance must coexist: %v", err)
+		}
+	})
+	t.Run("same package legacy and upstream conflict", func(t *testing.T) {
+		inst, ctx, closeDB := newInstaller(t, legacyFinance, "finance-instance")
+		defer closeDB()
+		if err := inst.rejectDuplicateAliasInstall(ctx, financeID, "new-instance"); err == nil {
+			t.Fatal("expected duplicate alias install to be rejected")
+		}
+	})
+	t.Run("same instance can migrate in place", func(t *testing.T) {
+		inst, ctx, closeDB := newInstaller(t, legacyFinance, "finance-instance")
+		defer closeDB()
+		if err := inst.rejectDuplicateAliasInstall(ctx, legacyFinance, "finance-instance"); err != nil {
+			t.Fatalf("same-instance upgrade rejected: %v", err)
+		}
+	})
+}

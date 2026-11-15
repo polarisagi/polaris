@@ -68,18 +68,9 @@ func (p *PluginInstaller) Install(ctx context.Context, req InstallReq) (InstallR
 	if req.LocalPath == "" {
 		return InstallResult{}, apperr.New(apperr.CodeInvalidInput, "plugin_installer: LocalPath required")
 	}
-	opts := pluginspec.LoadOptions{FallbackName: req.Name}
-	if len(req.MarketplaceEntry) > 0 {
-		var entry pluginspec.MarketplaceEntry
-		if err := json.Unmarshal(req.MarketplaceEntry, &entry); err != nil {
-			return InstallResult{}, apperr.Wrap(apperr.CodeInvalidInput, "plugin_installer: marketplace entry", err)
-		}
-		opts.Entry, opts.FallbackName = &entry, entry.Name
-	}
-	opts.RemoteBundles = p.fetchRemoteBundles(ctx, req.LocalPath)
-	plug, err := pluginspec.Load(req.LocalPath, opts)
+	plug, err := p.loadPlugin(ctx, req)
 	if err != nil {
-		return InstallResult{}, apperr.Wrap(apperr.CodeOf(err), "plugin_installer: load", err)
+		return InstallResult{}, err
 	}
 	pluginID := PluginRuntimeID(req.InstID)
 	// 升级 / 重装：先清掉上一版本的子组件，新版本已删除的技能与服务器不得残留。
@@ -88,12 +79,7 @@ func (p *PluginInstaller) Install(ctx context.Context, req InstallReq) (InstallR
 	}
 	enabled := p.effectiveEnabled(ctx, plug)
 	p.registerSkills(ctx, req, pluginID, plug, enabled)
-	var serverIDs []string
-	for _, srv := range plug.MCPServers {
-		if id, ok := p.registerBundleMCP(ctx, req, pluginID, plug, srv, enabled); ok {
-			serverIDs = append(serverIDs, id)
-		}
-	}
+	serverIDs := p.registerBundleMCPServers(ctx, req, pluginID, plug, enabled)
 	if err := p.savePlugin(ctx, req, pluginID, plug, enabled); err != nil {
 		return InstallResult{}, err
 	}
@@ -112,6 +98,56 @@ func (p *PluginInstaller) Install(ctx context.Context, req InstallReq) (InstallR
 		slog.Warn("plugin_installer: diagnostic", "plugin", plug.Name, "diag", d.String())
 	}
 	return InstallResult{Dir: req.LocalPath, RuntimeID: pluginID}, nil
+}
+
+func (p *PluginInstaller) loadPlugin(ctx context.Context, req InstallReq) (*pluginspec.Plugin, error) {
+	opts := pluginspec.LoadOptions{FallbackName: req.Name}
+	if len(req.MarketplaceEntry) > 0 && req.ComponentPolicy != "skills_only" {
+		var entry pluginspec.MarketplaceEntry
+		if err := json.Unmarshal(req.MarketplaceEntry, &entry); err != nil {
+			return nil, apperr.Wrap(apperr.CodeInvalidInput, "plugin_installer: marketplace entry", err)
+		}
+		opts.Entry, opts.FallbackName = &entry, entry.Name
+	}
+	if req.ComponentPolicy != "skills_only" {
+		opts.RemoteBundles = p.fetchRemoteBundles(ctx, req.LocalPath)
+	}
+	plug, err := pluginspec.Load(req.LocalPath, opts)
+	if err != nil {
+		return nil, apperr.Wrap(apperr.CodeOf(err), "plugin_installer: load", err)
+	}
+	if err := applyPluginComponentPolicy(req, plug); err != nil {
+		return nil, err
+	}
+	return plug, nil
+}
+
+func applyPluginComponentPolicy(req InstallReq, plug *pluginspec.Plugin) error {
+	switch req.ComponentPolicy {
+	case "":
+		return nil
+	case "skills_only":
+		plug.Agents, plug.Experts, plug.Hooks, plug.MCPServers = nil, nil, nil, nil
+		plug.Apps, plug.UserConfig, plug.Channels, plug.Dependencies = nil, nil, nil, nil
+		plug.ScheduledTasks, plug.SetupTool, plug.StatusTool, plug.DefaultPrompts = nil, "", "", nil
+		plug.Skills = skillsUnderPluginSkillsDir(req.LocalPath, plug.Skills)
+		if len(plug.Skills) == 0 {
+			return apperr.New(apperr.CodeInvalidInput, "plugin_installer: skills-only source has no installable skills")
+		}
+		return nil
+	default:
+		return apperr.New(apperr.CodeForbidden, "plugin_installer: unsupported component policy")
+	}
+}
+
+func (p *PluginInstaller) registerBundleMCPServers(ctx context.Context, req InstallReq, pluginID string, plug *pluginspec.Plugin, enabled bool) []string {
+	var serverIDs []string
+	for _, srv := range plug.MCPServers {
+		if id, ok := p.registerBundleMCP(ctx, req, pluginID, plug, srv, enabled); ok {
+			serverIDs = append(serverIDs, id)
+		}
+	}
+	return serverIDs
 }
 
 func (p *PluginInstaller) Uninstall(ctx context.Context, req UninstallReq) error {
@@ -220,8 +256,9 @@ func (p *PluginInstaller) registerSkills(ctx context.Context, req InstallReq, pl
 		}
 		return
 	}
+	pluginName := firstNonEmpty(req.SkillNamespace, plug.Name)
 	for _, s := range plug.Skills {
-		meta := skillMetaFromSpec(s, PluginSkillName(plug.Name, s.Name), pluginspec.QualifiedName(plug.Name, s.Name), plug.Version, pluginID, types.TrustTier(req.TrustTier))
+		meta := skillMetaFromSpec(s, PluginSkillName(pluginName, s.Name), pluginspec.QualifiedName(pluginName, s.Name), plug.Version, pluginID, types.TrustTier(req.TrustTier))
 		if !enabled {
 			meta.Deprecated = true // 与插件停用级联语义一致：停用插件的技能不对模型可见
 		}
@@ -231,6 +268,28 @@ func (p *PluginInstaller) registerSkills(ctx context.Context, req InstallReq, pl
 				Component: string(s.Kind), Path: s.File, Rule: "polaris.skill.register", Message: err.Error()})
 		}
 	}
+}
+
+func skillsUnderPluginSkillsDir(root string, skills []*pluginspec.Skill) []*pluginspec.Skill {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return nil
+	}
+	out := make([]*pluginspec.Skill, 0, len(skills))
+	for _, item := range skills {
+		if item == nil {
+			continue
+		}
+		rel, err := filepath.Rel(rootAbs, item.Dir)
+		if err != nil {
+			continue
+		}
+		parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+		if len(parts) >= 2 && parts[0] == "skills" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // registerBundleMCP 注册插件内嵌的单个子 MCP（先独立授权，拒绝则 skip）。

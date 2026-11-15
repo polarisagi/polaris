@@ -18,13 +18,13 @@ import (
 
 func TestApplyCatalogOverlay(t *testing.T) {
 	entries := []protocol.RegistryEntry{
-		{ID: "mp/fresh", Name: "fresh", Description: "same"},
+		{ID: "mp/fresh", Name: "fresh", Description: "same", DescriptionZh: "旧长文"},
 		{ID: "mp/stale", Name: "stale", Description: "changed upstream"},
 		{ID: "mp/empty", Name: "empty", Description: ""},
 		{ID: "mp/none", Name: "none", Description: "x"},
 	}
 	overlay := map[string]types.ExtCatalogOverlayRow{
-		"mp/fresh": {SrcHash: marketplace.OverlaySourceHash("fresh", "same"), NameZh: "新", Topics: `["code"]`, Featured: 3},
+		"mp/fresh": {SrcHash: marketplace.OverlaySourceHash("fresh", "same"), NameZh: "新", DescriptionZh: "过期长文", Topics: `["code"]`, Featured: 3},
 		"mp/stale": {SrcHash: marketplace.OverlaySourceHash("stale", "old text"), NameZh: "旧"},
 		"mp/empty": {SrcHash: marketplace.OverlaySourceHash("empty", ""), DescriptionEn: "filled from manifest"},
 	}
@@ -35,8 +35,11 @@ func TestApplyCatalogOverlay(t *testing.T) {
 	if !entries[1].I18nStale || entries[1].NameZh != "旧" {
 		t.Fatalf("stale entry must be marked stale but keep zh: %+v", entries[1])
 	}
-	if entries[2].I18nStale || entries[2].Description != "filled from manifest" {
-		t.Fatalf("empty description must be filled and not stale: %+v", entries[2])
+	if entries[2].I18nStale || entries[2].Description != "" {
+		t.Fatalf("card overlay must not fill long descriptions: %+v", entries[2])
+	}
+	if entries[0].DescriptionZh != "" {
+		t.Fatalf("legacy long description must be omitted from catalog response: %+v", entries[0])
 	}
 	if entries[3].NameZh != "" || entries[3].I18nStale {
 		t.Fatalf("entry without overlay must be untouched: %+v", entries[3])

@@ -34,8 +34,8 @@ func (h *PluginHandler) loadCatalogOverlay(ctx context.Context) (map[string]type
 	return rows, json.RawMessage(tax)
 }
 
-// applyCatalogOverlay 把覆盖层叠加到目录条目（原地修改）。过期判断必须用条目原始描述，
-// 所以先算指纹、再用 description_en 补空描述。
+// applyCatalogOverlay 把卡片短元数据叠加到目录条目（原地修改）。
+// 新鲜度指纹使用原始名称与摘要；完整说明由文档接口按 README 解析。
 func applyCatalogOverlay(entries []protocol.RegistryEntry, overlay map[string]types.ExtCatalogOverlayRow) {
 	if len(overlay) == 0 {
 		return
@@ -47,10 +47,9 @@ func applyCatalogOverlay(entries []protocol.RegistryEntry, overlay map[string]ty
 			continue
 		}
 		e.I18nStale = marketplace.OverlaySourceHash(e.Name, e.Description) != o.SrcHash
-		if e.Description == "" && o.DescriptionEn != "" {
-			e.Description = o.DescriptionEn
-		}
-		e.NameZh, e.SummaryZh, e.DescriptionZh = o.NameZh, o.SummaryZh, o.DescriptionZh
+		e.NameZh, e.SummaryZh = o.NameZh, o.SummaryZh
+		// 老数据库列继续兼容，但卡片接口不再下发第二份长说明。
+		e.DescriptionZh = ""
 		e.Topics = decodeFacet(o.Topics)
 		e.Departments = decodeFacet(o.Departments)
 		e.Industries = decodeFacet(o.Industries)

@@ -196,8 +196,11 @@ func TestDocLocator_ResolutionOrder(t *testing.T) {
 	if respZhUpstream.Status != "ready" || *respZhUpstream.ResolvedLocale != "zh-CN" || respZhUpstream.Markdown != zhMarkdown {
 		t.Fatalf("expected upstream zh, got: %+v", respZhUpstream)
 	}
-	if respZhUpstream.Translation == nil || respZhUpstream.Translation.Origin != "bundled" || respZhUpstream.Translation.Review != "unreviewed" || !respZhUpstream.Stale {
-		t.Fatalf("translation info mismatch (expected bundled/unreviewed/stale): %+v stale=%v", respZhUpstream.Translation, respZhUpstream.Stale)
+	if respZhUpstream.Translation == nil || respZhUpstream.Translation.Origin != "bundled" || respZhUpstream.Translation.Review != "unreviewed" || respZhUpstream.Stale {
+		t.Fatalf("package-version-matched README should be fresh without central approval: %+v stale=%v", respZhUpstream.Translation, respZhUpstream.Stale)
+	}
+	if respZhUpstream.Translation.SourceSHA256 != enHash {
+		t.Fatalf("bundled README must bind the current package source hash, got %q", respZhUpstream.Translation.SourceSHA256)
 	}
 
 	// 4. 缺失源文档时返回 missing
@@ -211,6 +214,28 @@ func TestDocLocator_ResolutionOrder(t *testing.T) {
 
 	// 5. 校验 enHash 变量未被未使用检查阻断
 	_ = enHash
+}
+
+func TestDocLocator_LocalizedSourceWithoutEnglishIsNotMissing(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "installed", "custom", "zh-only")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const zh = "# 中文说明\n"
+	if err := os.WriteFile(filepath.Join(dir, "README.zh-CN.md"), []byte(zh), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := newTestDocRepo()
+	repo.instances = []types.ExtInstanceRow{{CatalogID: "custom/zh-only", Origin: "user", InstallPath: dir}}
+	locator := NewDocLocator(repo, network.NewSafeHTTPClient(nil), root, "", "")
+	resp, err := locator.ResolveDocumentation(context.Background(), "custom/zh-only", "en", "user1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "ready" || resp.Markdown != zh || resp.ResolvedLocale == nil || *resp.ResolvedLocale != "zh-CN" {
+		t.Fatalf("a package with only a Chinese README should return its actual language, got %+v", resp)
+	}
 }
 
 func TestDocTranslationService(t *testing.T) {
@@ -238,7 +263,7 @@ func TestDocTranslationService(t *testing.T) {
 		},
 		{
 			ID:          "inst_builtin",
-			CatalogID:   "polarisagi/polaris-plugins-official/weather",
+			CatalogID:   "polarisagi/polaris-official/weather",
 			Origin:      "builtin",
 			InstallPath: filepath.Join(dataDir, "builtin"),
 		},
@@ -255,7 +280,7 @@ func TestDocTranslationService(t *testing.T) {
 	defer service.Stop()
 
 	// 1. 内置来源 POST 触发翻译必须被拒绝（403 builtin_translation_managed）
-	_, err := service.EnqueueTranslation(ctx, "user1", "polarisagi/polaris-plugins-official/weather", "zh-CN", "any_hash")
+	_, err := service.EnqueueTranslation(ctx, "user1", "polarisagi/polaris-official/weather", "zh-CN", "any_hash")
 	if err == nil {
 		t.Fatal("expected error for builtin translation, got nil")
 	}
@@ -408,5 +433,16 @@ func TestDocTranslationService_StaleTruncatedOutputDefense(t *testing.T) {
 	actual, _ := r.GetDocTranslationTask(context.Background(), task.TaskID)
 	if actual == nil || actual.Status != "failed" || actual.ErrorCode != "content_length_exceeded" {
 		t.Fatalf("expected task to fail with content_length_exceeded, got: %+v", actual)
+	}
+}
+
+func TestPublicReadmeBaseUsesVerifiedCommit(t *testing.T) {
+	revision := strings.Repeat("a", 40)
+	got := publicGitHubBlobBase("https://github.com/owner/repo.git", revision, "finance")
+	if got != "https://github.com/owner/repo/blob/"+revision+"/finance" {
+		t.Fatalf("unexpected immutable base: %s", got)
+	}
+	if got := publicGitHubBlobBase("https://github.com/owner/repo", "main", "finance"); got != "" {
+		t.Fatalf("mutable or unverified revision accepted: %s", got)
 	}
 }

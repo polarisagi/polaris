@@ -52,6 +52,9 @@ const chatStore = {
   _historyIdx: -1,
   _inputHistory: [],     // 初始化输入历史数组，防止首次加载时未定义报错
   attachments: [],       // [{ uri, mime_type, name, dataUrl }]
+  isUploading: false,
+  uploadingCount: 0,
+  drafts: {},
   capabilities: null,
   ttsEnabled: false,
   isRecording: false,
@@ -95,47 +98,83 @@ const chatStore = {
     this.thinkingOpen = !this.thinkingOpen;
   },
 
-  async uploadFile(file) {
+  saveDraft(sessionKey, input) {
+    const key = sessionKey || this.sessionID || '__blank__'
+    this.drafts[key] = {
+      input: input !== undefined ? input : '',
+      attachments: [...(this.attachments || [])],
+    }
+  },
+
+  restoreDraft(sessionKey) {
+    const key = sessionKey || this.sessionID || '__blank__'
+    const draft = this.drafts[key]
+    if (draft) {
+      this.attachments = [...(draft.attachments || [])]
+      window.dispatchEvent(new CustomEvent('restore-input', { detail: draft.input || '' }))
+      return draft
+    }
+    this.attachments = []
+    window.dispatchEvent(new CustomEvent('restore-input', { detail: '' }))
+    return null
+  },
+
+  async uploadFile(file, options = {}) {
+    this.uploadingCount++
+    this.isUploading = true
+    const currentSeq = options.generation !== undefined ? options.generation : this._loadSeq
+    const displayName = options.displayName || file.name || 'unnamed'
+
     // Generate a local preview dataUrl if it's an image
-    let dataUrl = null;
-    if (file.type.startsWith('image/')) {
+    let dataUrl = null
+    if (file.type && file.type.startsWith('image/')) {
       dataUrl = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (e) => resolve(e.target.result);
-        reader.readAsDataURL(file);
-      });
+        const reader = new FileReader()
+        reader.onload = (e) => resolve(e.target.result)
+        reader.onerror = () => resolve(null)
+        reader.readAsDataURL(file)
+      }).catch(() => null)
     }
 
-    const formData = new FormData();
-    formData.append('file', file);
+    const formData = new FormData()
+    formData.append('file', file)
     try {
       // Create headers but remove Content-Type so fetch can auto-set the boundary for multipart/form-data
-      const headers = authHeaders();
-      delete headers['Content-Type'];
+      const headers = authHeaders()
+      delete headers['Content-Type']
 
       const resp = await fetch('/v1/workspace/upload', {
         method: 'POST',
         headers: headers,
-        body: formData
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        this.attachments.push({
-          uri: data.uri,
-          mime_type: data.mime_type,
-          name: data.name,
-          dataUrl: dataUrl
-        });
-      } else {
-        throw new Error('Upload failed with status: ' + resp.status);
+        body: formData,
+      })
+      if (!resp.ok) {
+        throw new Error('Upload failed with status: ' + resp.status)
       }
+      const data = await resp.json()
+
+      // 代际核验：若上传期间会话或视图已切换，结果不得追加到新会话中
+      if (currentSeq !== this._loadSeq) {
+        return { ok: true, discarded: true, data }
+      }
+
+      const attachment = {
+        uri: data.uri,
+        mime_type: data.mime_type,
+        name: displayName,
+        dataUrl: dataUrl,
+      }
+      this.attachments.push(attachment)
+      return { ok: true, attachment }
     } catch (e) {
-      console.error("Upload failed", e);
+      console.error("Upload failed", e)
       if (Alpine.store('toast')) {
-        Alpine.store('toast').show('error', `Failed to upload ${file.name}`);
-      } else {
-        Alpine.store('dialog').alert({ message: `Failed to upload ${file.name}` });
+        Alpine.store('toast').show('error', `Failed to upload ${displayName}`)
       }
+      return { ok: false, error: e }
+    } finally {
+      this.uploadingCount = Math.max(0, this.uploadingCount - 1)
+      this.isUploading = this.uploadingCount > 0
     }
   },
 
@@ -1016,7 +1055,7 @@ const chatStore = {
     this.expertBinding = null
   },
 
-  bindExpertSession(data, expert) {
+  bindExpertSession(data, expert, options = {}) {
     this._loadSeq++
     this.clearView()
     this.sessionID = data.session_id
@@ -1028,16 +1067,25 @@ const chatStore = {
     }
     if (data.project_id) Alpine.store('projects').setCurrent(data.project_id)
     try { localStorage.setItem('polaris_session_id', data.session_id) } catch { /* 私有窗口 */ }
+
+    if (options.preserveDraft && options.draft) {
+      this.attachments = [...(options.draft.attachments || [])]
+      window.dispatchEvent(new CustomEvent('restore-input', { detail: options.draft.input || '' }))
+    } else {
+      this.attachments = []
+      window.dispatchEvent(new CustomEvent('restore-input', { detail: '' }))
+    }
   },
 
   newSession() {
     this._loadSeq++
     this.clearView()
     this.sessionID = null
+    this.attachments = []
+    window.dispatchEvent(new CustomEvent('restore-input', { detail: '' }))
     this._inputHistory = []
     this._historyIdx = -1
     localStorage.removeItem('polaris_session_id')
-    Alpine.store('experts')?.load(true)
   },
 
   historyUp(currentInput) {
@@ -1080,6 +1128,9 @@ const chatStore = {
         type: d.expert_type,
         displayName: d.expert_display_name || {},
       } : null
+      if (this.expertBinding) {
+        Alpine.store('experts')?.load()
+      }
       // 归档项目不接收新会话：恢复其中的会话时不把它设为"当前项目"，否则随后点"新会话"会被拒。
       const proj = d.project_id ? Alpine.store('projects').byID(d.project_id) : null
       if (proj && !proj.archived) Alpine.store('projects').setCurrent(d.project_id)

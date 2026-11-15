@@ -151,83 +151,6 @@
           <p class="text-sm max-w-md text-center" x-text="$store.i18n.t('chat_empty_hint')"></p>
         </div>
 
-        <!-- 专家目录只展示已安装且启用插件的显式 metadata；所有文本按纯文本渲染 -->
-        <section class="mx-auto w-full max-w-5xl px-2 pb-6" x-show="$store.chat.messages.length === 0 && $store.chat.state === 'IDLE' && !$store.chat.sessionID" x-init="$store.experts.load()" x-cloak>
-          <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h2 class="text-lg font-bold text-base-content" x-text="$store.i18n.t('experts_title')"></h2>
-              <p class="mt-1 text-sm text-base-content/60" x-text="$store.i18n.t('experts_subtitle')"></p>
-            </div>
-            <div class="flex w-full gap-2 sm:max-w-md">
-              <label class="input input-bordered input-sm flex min-w-0 grow items-center gap-2">
-                <span aria-hidden="true">⌕</span>
-                <input type="search" class="grow" x-model="$store.experts.query" :placeholder="$store.i18n.t('experts_search')" />
-              </label>
-              <button type="button" class="btn btn-sm btn-ghost" @click="$store.experts.load(true)"
-                      :disabled="$store.experts.loading" x-text="$store.i18n.t('experts_refresh')"></button>
-            </div>
-          </div>
-
-          <div class="mb-4 flex flex-wrap items-center gap-2" role="tablist" :aria-label="$store.i18n.t('experts_filters')">
-            <template x-for="filter in ['all', 'general', 'experts', 'teams']" :key="filter">
-              <button type="button" class="btn btn-xs rounded-full" :class="$store.experts.filter === filter ? 'btn-primary' : 'btn-ghost border border-base-300'"
-                      @click="$store.experts.filter = filter" x-text="$store.i18n.t('experts_filter_' + filter)"></button>
-            </template>
-          </div>
-
-          <div x-show="$store.experts.loading" class="flex items-center gap-2 py-6 text-sm text-base-content/50">
-            <span class="loading loading-spinner loading-sm"></span><span x-text="$store.i18n.t('experts_loading')"></span>
-          </div>
-          <div x-show="$store.experts.error" class="alert alert-warning mb-4 py-2 text-sm" x-text="$store.experts.error"></div>
-
-          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <article class="card border border-primary/30 bg-primary/5 shadow-sm" x-show="$store.experts.filter === 'all' || $store.experts.filter === 'general'">
-              <div class="card-body gap-3 p-4">
-                <div class="flex items-center gap-2"><span class="badge badge-primary badge-outline" x-text="$store.i18n.t('experts_general')"></span></div>
-                <h3 class="font-bold text-base-content" x-text="$store.i18n.t('experts_general_title')"></h3>
-                <p class="text-sm text-base-content/60" x-text="$store.i18n.t('experts_general_desc')"></p>
-                <button type="button" class="btn btn-sm btn-primary mt-auto" @click="$store.experts.focusGeneralChat()" x-text="$store.i18n.t('experts_general_action')"></button>
-              </div>
-            </article>
-
-            <template x-for="expert in $store.experts.filtered" :key="expert.plugin_id + ':' + expert.id">
-              <article class="card border border-base-300 bg-base-200/70 shadow-sm transition-colors hover:border-primary/50">
-                <div class="card-body gap-3 p-4">
-                  <div class="flex items-start justify-between gap-2">
-                    <span class="badge badge-outline" x-text="expert.type === 'team' ? $store.i18n.t('experts_team') : $store.i18n.t('experts_role')"></span>
-                    <span class="max-w-[55%] truncate text-xs text-base-content/45" x-text="expert.plugin_name"></span>
-                  </div>
-                  <div>
-                    <h3 class="font-bold text-base-content" x-text="$store.experts.text(expert.displayName)"></h3>
-                    <p class="mt-1 text-sm text-base-content/60" x-text="$store.experts.text(expert.description)"></p>
-                  </div>
-                  <div x-show="expert.type === 'team' && expert.members && expert.members.length" class="flex flex-wrap gap-1.5">
-                    <span class="text-xs text-base-content/45" x-text="$store.i18n.t('experts_members')"></span>
-                    <template x-for="member in expert.members" :key="member">
-                      <span class="badge badge-ghost badge-sm" x-text="member"></span>
-                    </template>
-                  </div>
-                  <div x-show="expert.quickPrompts && expert.quickPrompts.length" class="flex flex-col gap-1.5">
-                    <template x-for="(prompt, index) in expert.quickPrompts" :key="index">
-                      <button type="button" class="btn btn-ghost btn-xs h-auto min-h-8 justify-start whitespace-normal text-left font-normal"
-                              @click.stop="$store.experts.start(expert, $store.experts.text(prompt))"
-                              :disabled="$store.experts.starting" x-text="$store.experts.text(prompt)"></button>
-                    </template>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-outline mt-auto" @click="$store.experts.start(expert)"
-                          :disabled="$store.experts.starting" x-text="$store.i18n.t('experts_start')"></button>
-                </div>
-              </article>
-            </template>
-          </div>
-
-          <div x-show="!$store.experts.loading && !$store.experts.error && $store.experts.list.length === 0" class="mt-4 rounded-xl border border-dashed border-base-300 p-5 text-center">
-            <p class="text-sm text-base-content/60" x-text="$store.i18n.t('experts_empty')"></p>
-            <button type="button" class="btn btn-sm btn-ghost mt-2" @click="$store.experts.openPluginManager()" x-text="$store.i18n.t('experts_browse_plugins')"></button>
-          </div>
-          <div x-show="$store.experts.filter !== 'general' && $store.experts.list.length > 0 && $store.experts.filtered.length === 0" class="py-6 text-center text-sm text-base-content/50" x-text="$store.i18n.t('experts_no_results')"></div>
-        </section>
-
         <div class="py-6 text-center" x-show="$store.chat.expertBinding && $store.chat.messages.length === 0 && $store.chat.state === 'IDLE'" x-cloak>
           <p class="mx-auto max-w-2xl whitespace-pre-wrap text-sm text-base-content/60" x-text="$store.experts.greeting($store.chat.expertBinding)"></p>
         </div>
@@ -594,6 +517,240 @@
   <div class="p-4 shrink-0 w-full max-w-3xl mx-auto transition-all duration-500 ease-in-out" :class="($store.chat.messages.length === 0 && $store.chat.state === 'IDLE') ? '' : 'pb-8'" x-data="chatInput">
     <div class="relative bg-base-100 hover:bg-base-200/60 shadow-md border border-base-300 focus-within:bg-base-100 focus-within:border-primary/50 focus-within:shadow-lg transition-all duration-300 flex flex-col p-2 px-4 rounded-[36px]">
       
+      <!-- Plus Capability Menu Popup -->
+      <div class="absolute bottom-full left-0 mb-2 w-80 sm:w-96 max-h-[30rem] bg-base-100 border border-base-300 rounded-2xl shadow-2xl z-50 overflow-hidden flex flex-col"
+           x-show="showPlus" @click.outside="closePlus()" x-cloak>
+        
+        <!-- Header for Subviews -->
+        <div x-show="plusView !== 'main'" class="px-3 py-2 border-b border-base-200 flex items-center justify-between bg-base-200/50">
+          <button type="button" class="btn btn-ghost btn-xs gap-1 font-normal text-base-content/70" @click="backPlusView()">
+            <span>←</span>
+            <span x-text="$store.i18n.t('chat_plus_back')"></span>
+          </button>
+          <span class="text-xs font-bold text-base-content" x-text="
+            plusView === 'expert' ? $store.i18n.t('chat_plus_cap_expert') :
+            plusView === 'team' ? $store.i18n.t('chat_plus_cap_team') :
+            plusView === 'plugin' ? $store.i18n.t('chat_plus_cap_plugin') :
+            plusView === 'plugin_action' ? (selectedPlugin ? (selectedPlugin.display_name || selectedPlugin.name) : '') :
+            plusView === 'skill' ? $store.i18n.t('chat_plus_cap_skill') : ''
+          "></span>
+          <div class="w-12"></div>
+        </div>
+
+        <!-- Search Bar in Subviews (except plugin_action) -->
+        <div x-show="plusView !== 'main' && plusView !== 'plugin_action'" class="p-2 border-b border-base-200">
+          <label class="input input-bordered input-xs flex items-center gap-1.5 w-full">
+            <span class="opacity-50 text-xs">⌕</span>
+            <input id="plus-search-input" type="search" class="grow" :placeholder="$store.i18n.t('chat_plus_search_placeholder')"
+                   x-model="plusQuery" @keydown.stop="" />
+            <button x-show="plusQuery" type="button" class="btn btn-ghost btn-xs btn-circle h-4 w-4 min-h-0 text-[10px]" @click="plusQuery=''">✕</button>
+          </label>
+        </div>
+
+        <!-- Scrollable Menu Content -->
+        <div class="overflow-y-auto min-h-0 max-h-80 p-1.5 flex flex-col gap-0.5">
+
+          <!-- ── Main Root View ────────────────────────────── -->
+          <template x-if="plusView === 'main'">
+            <div class="flex flex-col gap-1 py-1">
+              <!-- Group 1: Files & Folders -->
+              <div class="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-base-content/50 uppercase tracking-wider" x-text="$store.i18n.t('chat_plus_group_files')"></div>
+              <button type="button" class="flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg hover:bg-base-200 text-left transition-colors" @click="openFilePicker()">
+                <span class="text-base">📄</span>
+                <span class="font-medium text-base-content" x-text="$store.i18n.t('chat_plus_add_files')"></span>
+              </button>
+              <button type="button" class="flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg text-left transition-colors"
+                      :class="isFolderSupported() ? 'hover:bg-base-200 text-base-content cursor-pointer' : 'opacity-40 cursor-not-allowed'"
+                      :title="!isFolderSupported() ? $store.i18n.t('chat_plus_folder_unsupported') : ''"
+                      @click="openFolderPicker()">
+                <span class="text-base">📁</span>
+                <div class="flex flex-col">
+                  <span class="font-medium" x-text="$store.i18n.t('chat_plus_add_folder')"></span>
+                  <span x-show="!isFolderSupported()" class="text-[10px] text-base-content/50" x-text="$store.i18n.t('chat_plus_folder_unsupported')"></span>
+                </div>
+              </button>
+
+              <div class="divider my-1"></div>
+
+              <!-- Group 2: Capabilities -->
+              <div class="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-base-content/50 uppercase tracking-wider" x-text="$store.i18n.t('chat_plus_group_capabilities')"></div>
+              <button type="button" class="flex items-center justify-between px-3 py-2 text-sm rounded-lg hover:bg-base-200 text-left transition-colors" @click="openPlusView('expert')">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-base">👤</span>
+                  <span class="font-medium text-base-content" x-text="$store.i18n.t('chat_plus_cap_expert')"></span>
+                </div>
+                <span class="text-base-content/40 text-xs font-mono">›</span>
+              </button>
+              <button type="button" class="flex items-center justify-between px-3 py-2 text-sm rounded-lg hover:bg-base-200 text-left transition-colors" @click="openPlusView('team')">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-base">👥</span>
+                  <span class="font-medium text-base-content" x-text="$store.i18n.t('chat_plus_cap_team')"></span>
+                </div>
+                <span class="text-base-content/40 text-xs font-mono">›</span>
+              </button>
+              <button type="button" class="flex items-center justify-between px-3 py-2 text-sm rounded-lg hover:bg-base-200 text-left transition-colors" @click="openPlusView('plugin')">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-base">📦</span>
+                  <span class="font-medium text-base-content" x-text="$store.i18n.t('chat_plus_cap_plugin')"></span>
+                </div>
+                <span class="text-base-content/40 text-xs font-mono">›</span>
+              </button>
+              <button type="button" class="flex items-center justify-between px-3 py-2 text-sm rounded-lg hover:bg-base-200 text-left transition-colors" @click="openPlusView('skill')">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-base">⚡</span>
+                  <span class="font-medium text-base-content" x-text="$store.i18n.t('chat_plus_cap_skill')"></span>
+                </div>
+                <span class="text-base-content/40 text-xs font-mono">›</span>
+              </button>
+
+              <div class="divider my-1"></div>
+
+              <!-- Group 3: Create -->
+              <div class="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-base-content/50 uppercase tracking-wider" x-text="$store.i18n.t('chat_plus_group_create')"></div>
+              <button type="button" class="flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg hover:bg-base-200 text-left transition-colors" @click="createAutomationRoutine()">
+                <span class="text-base">⏰</span>
+                <span class="font-medium text-base-content" x-text="$store.i18n.t('chat_plus_create_routine')"></span>
+              </button>
+              <button type="button" class="flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg hover:bg-base-200 text-left transition-colors" @click="createAutomationWorkflow()">
+                <span class="text-base">🔄</span>
+                <span class="font-medium text-base-content" x-text="$store.i18n.t('chat_plus_create_workflow')"></span>
+              </button>
+
+              <div class="divider my-1"></div>
+
+              <!-- Footer: Manage Extensions -->
+              <button type="button" class="flex items-center gap-2.5 px-3 py-2 text-xs text-base-content/70 hover:text-base-content rounded-lg hover:bg-base-200 text-left transition-colors" @click="manageExtensions('plugin')">
+                <span>⚙️</span>
+                <span x-text="$store.i18n.t('chat_plus_manage_extensions')"></span>
+              </button>
+            </div>
+          </template>
+
+          <!-- ── Subview: Experts ──────────────────────────── -->
+          <template x-if="plusView === 'expert'">
+            <div class="flex flex-col gap-1 py-1">
+              <div x-show="plusExperts.length === 0" class="py-6 text-center text-xs text-base-content/50" x-text="$store.i18n.t('experts_no_results')"></div>
+              <template x-for="exp in plusExperts" :key="exp.plugin_id + ':' + exp.id">
+                <button type="button" class="flex flex-col gap-0.5 px-3 py-2 rounded-lg hover:bg-base-200 text-left transition-colors group" @click="selectExpert(exp)">
+                  <div class="flex items-center justify-between w-full">
+                    <span class="font-medium text-sm text-base-content" x-text="$store.experts.text(exp.displayName)"></span>
+                    <span class="text-[10px] text-base-content/40 opacity-0 group-hover:opacity-100 transition-opacity" x-show="$store.chat.sessionID || $store.chat.messages.length > 0" x-text="$store.i18n.t('chat_plus_in_new_session')"></span>
+                  </div>
+                  <p class="text-xs text-base-content/60 line-clamp-1" x-text="$store.experts.text(exp.description)"></p>
+                </button>
+              </template>
+            </div>
+          </template>
+
+          <!-- ── Subview: Teams ────────────────────────────── -->
+          <template x-if="plusView === 'team'">
+            <div class="flex flex-col gap-1 py-1">
+              <div x-show="plusTeams.length === 0" class="py-6 text-center text-xs text-base-content/50" x-text="$store.i18n.t('experts_no_results')"></div>
+              <template x-for="team in plusTeams" :key="team.plugin_id + ':' + team.id">
+                <button type="button" class="flex flex-col gap-0.5 px-3 py-2 rounded-lg hover:bg-base-200 text-left transition-colors group" @click="selectExpert(team)">
+                  <div class="flex items-center justify-between w-full">
+                    <span class="font-medium text-sm text-base-content" x-text="$store.experts.text(team.displayName)"></span>
+                    <span class="text-[10px] text-base-content/40 opacity-0 group-hover:opacity-100 transition-opacity" x-show="$store.chat.sessionID || $store.chat.messages.length > 0" x-text="$store.i18n.t('chat_plus_in_new_session')"></span>
+                  </div>
+                  <p class="text-xs text-base-content/60 line-clamp-1" x-text="$store.experts.text(team.description)"></p>
+                  <div x-show="team.members && team.members.length" class="flex flex-wrap gap-1 mt-0.5">
+                    <template x-for="m in team.members" :key="m">
+                      <span class="badge badge-ghost badge-xs text-[10px]" x-text="m"></span>
+                    </template>
+                  </div>
+                </button>
+              </template>
+            </div>
+          </template>
+
+          <!-- ── Subview: Plugins ──────────────────────────── -->
+          <template x-if="plusView === 'plugin'">
+            <div class="flex flex-col gap-1 py-1">
+              <div x-show="plusPlugins.length === 0" class="py-6 text-center text-xs text-base-content/50" x-text="$store.i18n.t('chat_plus_no_plugins')"></div>
+              <template x-for="plug in plusPlugins" :key="plug.id">
+                <div class="flex items-center justify-between px-3 py-2 rounded-lg text-left transition-colors"
+                     :class="plug.enabled ? 'hover:bg-base-200 cursor-pointer' : 'opacity-60 bg-base-200/30'"
+                     @click="plug.enabled && selectPlugin(plug)">
+                  <div class="flex-1 min-w-0 pr-2">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-medium text-sm text-base-content truncate" x-text="plug.display_name || plug.name"></span>
+                      <span x-show="!plug.enabled" class="badge badge-xs badge-ghost text-[10px]" x-text="$store.i18n.t('chat_plus_plugin_disabled')"></span>
+                    </div>
+                    <p class="text-xs text-base-content/60 line-clamp-1" x-text="plug.description"></p>
+                  </div>
+                  <div class="shrink-0 flex items-center gap-1">
+                    <button x-show="!plug.enabled" type="button" class="btn btn-ghost btn-xs text-primary" @click.stop="manageExtensions('plugin')" x-text="$store.i18n.t('chat_plus_plugin_go_enable')"></button>
+                    <span x-show="plug.enabled" class="text-base-content/40 text-xs font-mono">›</span>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <!-- ── Subview: Plugin Actions (skills / prompts / template) ──────── -->
+          <template x-if="plusView === 'plugin_action' && selectedPlugin">
+            <div class="flex flex-col gap-1 py-1">
+              <!-- Declared Default Prompts -->
+              <template x-if="selectedPlugin.defaultPrompts && selectedPlugin.defaultPrompts.length > 0">
+                <div class="flex flex-col gap-0.5">
+                  <div class="px-2 pt-1 pb-0.5 text-[10px] font-semibold text-base-content/50 uppercase tracking-wider">常用提示</div>
+                  <template x-for="(dp, idx) in selectedPlugin.defaultPrompts" :key="idx">
+                    <button type="button" class="flex flex-col px-3 py-1.5 rounded-lg hover:bg-base-200 text-left text-xs transition-colors" @click="applyDefaultPrompt(dp)">
+                      <span class="text-base-content font-medium" x-text="dp"></span>
+                    </button>
+                  </template>
+                </div>
+              </template>
+
+              <!-- Plugin Invocable Skills -->
+              <template x-if="pluginSkills(selectedPlugin).length > 0">
+                <div class="flex flex-col gap-0.5 mt-1">
+                  <div class="px-2 pt-1 pb-0.5 text-[10px] font-semibold text-base-content/50 uppercase tracking-wider">可调用技能</div>
+                  <template x-for="sk in pluginSkills(selectedPlugin)" :key="sk.cmd">
+                    <button type="button" class="flex flex-col px-3 py-1.5 rounded-lg hover:bg-base-200 text-left transition-colors" @click="selectSkill(sk)">
+                      <span class="font-mono text-xs font-bold text-primary" x-text="sk.cmd"></span>
+                      <span class="text-xs text-base-content/60" x-text="sk.desc"></span>
+                    </button>
+                  </template>
+                </div>
+              </template>
+
+              <!-- If no default prompts and no skills: Provide explicit intent template -->
+              <template x-if="!pluginHasEntries(selectedPlugin)">
+                <div class="p-3 text-center flex flex-col gap-2">
+                  <p class="text-xs text-base-content/60" x-text="$store.i18n.t('chat_plus_plugin_no_entry').replace('{0}', selectedPlugin.display_name || selectedPlugin.name)"></p>
+                  <button type="button" class="btn btn-outline btn-sm w-full" @click="applyPluginIntentTemplate(selectedPlugin)">
+                    <span x-text="$store.i18n.t('chat_plus_plugin_intent_template').replace('{0}', selectedPlugin.display_name || selectedPlugin.name)"></span>
+                  </button>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <!-- ── Subview: Skills ───────────────────────────── -->
+          <template x-if="plusView === 'skill'">
+            <div class="flex flex-col gap-1 py-1">
+              <div x-show="skillCommandsLoading" class="flex items-center justify-center gap-2 py-6 text-xs text-base-content/50">
+                <span class="loading loading-spinner loading-xs"></span>
+                <span x-text="$store.i18n.t('chat_plus_skills_loading')"></span>
+              </div>
+              <div x-show="!skillCommandsLoading && skillCommandsError" class="alert alert-warning py-2 text-xs flex justify-between items-center">
+                <span x-text="skillCommandsError"></span>
+                <button type="button" class="btn btn-xs btn-outline" @click="loadSkillCommands(true)" x-text="$store.i18n.t('ui_retry')"></button>
+              </div>
+              <div x-show="!skillCommandsLoading && !skillCommandsError && plusSkills.length === 0" class="py-6 text-center text-xs text-base-content/50" x-text="$store.i18n.t('chat_plus_skills_empty')"></div>
+              <template x-for="sk in plusSkills" :key="sk.cmd">
+                <button type="button" class="flex flex-col px-3 py-2 rounded-lg hover:bg-base-200 text-left transition-colors" @click="selectSkill(sk)">
+                  <span class="font-mono text-xs font-bold text-primary" x-text="sk.cmd"></span>
+                  <span class="text-xs text-base-content/60" x-text="sk.desc"></span>
+                </button>
+              </template>
+            </div>
+          </template>
+
+        </div>
+      </div>
+
       <!-- Command Menu -->
       <div class="absolute bottom-full left-0 mb-2 w-full bg-base-100 border border-base-300 rounded-box shadow-xl z-50 overflow-hidden" x-show="showSlash" x-cloak>
         <ul class="menu menu-sm bg-base-100 rounded-box p-2">
@@ -609,9 +766,14 @@
       </div>
 
       <!-- Attachments -->
-      <div class="flex gap-2 mb-2 flex-wrap" x-show="$store.chat.attachments.length > 0" x-cloak>
+      <div class="flex gap-2 mb-2 flex-wrap items-center" x-show="$store.chat.attachments.length > 0 || folderUploading" x-cloak>
+        <div x-show="folderUploading" class="badge badge-primary badge-outline text-xs gap-1.5 py-3">
+          <span class="loading loading-spinner loading-xs"></span>
+          <span x-text="$store.i18n.t('folder_upload_uploading') + ' (' + folderUploadProgress.completed + '/' + folderUploadProgress.total + ')'"></span>
+          <button type="button" class="btn btn-ghost btn-xs btn-circle h-4 w-4 min-h-0 text-[10px]" @click="cancelFolderUpload()">✕</button>
+        </div>
         <template x-for="(att, idx) in $store.chat.attachments" :key="idx">
-          <div class="relative w-14 h-14 rounded-box border border-base-300 bg-base-100 flex items-center justify-center shadow-sm">
+          <div class="relative w-14 h-14 rounded-box border border-base-300 bg-base-100 flex items-center justify-center shadow-sm" :title="att.name">
             <template x-if="att.dataUrl"><img :src="att.dataUrl" class="w-full h-full object-cover rounded-box"></template>
             <template x-if="!att.dataUrl"><div class="text-2xl opacity-50">📄</div></template>
             <button @click="$store.chat.removeAttachment(idx)" class="btn btn-xs btn-circle btn-error absolute -top-2 -right-2 w-5 h-5 min-h-0 text-[10px]">✕</button>
@@ -630,8 +792,14 @@
         <div class="flex items-center justify-between w-full mt-2">
           <!-- Left Controls (Attachment, Model, Reasoning) -->
           <div class="flex items-center gap-1">
-            <button class="btn btn-circle btn-ghost btn-sm text-base-content/70" @click="$refs.fileInput.click()">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            <button type="button" class="btn btn-circle btn-ghost btn-sm text-base-content/70 h-8 w-8 min-h-0 focus-visible:ring-2 focus-visible:ring-primary"
+                    :class="showPlus ? 'bg-base-300 text-primary' : ''"
+                    :aria-expanded="showPlus"
+                    aria-haspopup="dialog"
+                    :aria-label="$store.i18n.t('chat_plus_menu_title')"
+                    :title="$store.i18n.t('chat_plus_menu_title')"
+                    @click="togglePlus()">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
             </button>
 
             <div class="flex items-center gap-4 ml-1">
@@ -687,7 +855,49 @@
         </div>
       </div>
       <input id="form-field-20" name="form-field-20" type="file" multiple accept="*/*" class="hidden" x-ref="fileInput" @change="handleFileSelect($event)">
+      <input id="form-field-folder" name="form-field-folder" type="file" webkitdirectory directory multiple class="hidden" x-ref="folderInput" @change="handleFolderSelect($event)">
     </div>
+
+    <!-- Folder Selection Preview Modal -->
+    <dialog class="modal" :class="{ 'modal-open': folderPreviewOpen }">
+      <div class="modal-box bg-base-100 border border-base-300 max-w-md">
+        <h3 class="font-bold text-base mb-3 flex items-center gap-2">
+          <span>📁</span>
+          <span x-text="$store.i18n.t('folder_preview_title')"></span>
+        </h3>
+        <template x-if="folderPreviewData">
+          <div class="space-y-3 text-sm">
+            <div class="bg-base-200/70 p-3 rounded-xl space-y-1.5 border border-base-300/50">
+              <div class="flex justify-between items-center text-xs">
+                <span class="text-base-content/60" x-text="$store.i18n.t('folder_preview_folder_name') + '：'"></span>
+                <span class="font-bold font-mono text-base-content truncate max-w-[180px]" x-text="folderPreviewData.folderName"></span>
+              </div>
+              <div class="flex justify-between items-center text-xs">
+                <span class="text-base-content/60" x-text="$store.i18n.t('folder_preview_included') + '：'"></span>
+                <span class="font-semibold text-success" x-text="folderPreviewData.included.length"></span>
+              </div>
+              <div class="flex justify-between items-center text-xs" x-show="folderPreviewData.excluded.length > 0">
+                <span class="text-base-content/60" x-text="$store.i18n.t('folder_preview_excluded') + '：'"></span>
+                <span class="font-semibold text-warning" x-text="folderPreviewData.excluded.length"></span>
+              </div>
+              <div class="flex justify-between items-center text-xs">
+                <span class="text-base-content/60" x-text="$store.i18n.t('folder_preview_size') + '：'"></span>
+                <span class="font-mono font-medium text-base-content" x-text="formatSize(folderPreviewData.totalSize)"></span>
+              </div>
+            </div>
+
+            <p class="text-xs text-base-content/50 leading-relaxed" x-text="$store.i18n.t('folder_preview_rules_hint')"></p>
+            
+            <div x-show="folderPreviewData.hasTruncated" class="alert alert-warning py-2 text-xs" x-text="$store.i18n.t('folder_preview_limit_warning')"></div>
+          </div>
+        </template>
+        <div class="modal-action">
+          <button type="button" class="btn btn-sm btn-ghost" @click="cancelFolderUpload()" x-text="$store.i18n.t('cancel')"></button>
+          <button type="button" class="btn btn-sm btn-primary" @click="confirmFolderUpload()" x-text="$store.i18n.t('folder_preview_btn_upload')"></button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="cancelFolderUpload()"></div>
+    </dialog>
     
     <!-- Shortcuts Hints -->
     <div class="text-center mt-3 text-xs font-medium text-base-content/60" x-show="$store.chat.messages.length === 0" x-transition.opacity.duration.500ms x-cloak>

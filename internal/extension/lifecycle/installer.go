@@ -27,6 +27,8 @@ type InstallReq struct {
 	Config    string
 	// MarketplaceEntry 市场条目（pluginspec.MarketplaceEntry JSON）；仅插件安装使用。
 	MarketplaceEntry json.RawMessage
+	ComponentPolicy  string
+	SkillNamespace   string
 }
 
 // InstallResult 运行时绑定结果。RuntimeID 为运行时表主键（plugins.id / skills.name / mcp_servers.id）。

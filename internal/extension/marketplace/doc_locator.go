@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -63,9 +65,11 @@ type DocumentationResponse struct {
 type LocatedSource struct {
 	Content  string
 	SHA256   string
+	Locale   string
 	Info     DocSourceInfo
 	ZhPath   string
 	ZhBytes  []byte
+	ZhSHA256 string
 	IsSkill  bool
 	Builtin  bool
 	LocalDir string
@@ -73,11 +77,20 @@ type LocatedSource struct {
 
 // DocLocator 负责多源文档定位与按优先级解析。
 type DocLocator struct {
-	repo       protocol.ExtensionRepository
-	http       network.SafeHTTPClient
-	dataDir    string
-	cacheDir   string
-	installDir string
+	repo           protocol.ExtensionRepository
+	http           network.SafeHTTPClient
+	dataDir        string
+	cacheDir       string
+	installDir     string
+	catalogAliases map[string]string
+}
+
+func (l *DocLocator) WithCatalogAliases(aliases map[string]string) *DocLocator {
+	l.catalogAliases = make(map[string]string, len(aliases))
+	for source, target := range aliases {
+		l.catalogAliases[source] = target
+	}
+	return l
 }
 
 func NewDocLocator(repo protocol.ExtensionRepository, httpClient network.SafeHTTPClient, dataDir, cacheDir, installDir string) *DocLocator {
@@ -99,7 +112,7 @@ func NewDocLocator(repo protocol.ExtensionRepository, httpClient network.SafeHTT
 // IsBuiltin 判断该 catalog_id 是否属于内置扩展（官方或预置市场）。
 // 查询错误时 fail-closed 返回错误，绝不静默放行推断为自定义扩展。
 func (l *DocLocator) IsBuiltin(ctx context.Context, catalogID string) (bool, error) {
-	if strings.HasPrefix(catalogID, "polarisagi/polaris-plugins-official") ||
+	if strings.HasPrefix(catalogID, "polarisagi/polaris-official") ||
 		strings.HasPrefix(catalogID, "builtin/") {
 		return true, nil
 	}
@@ -216,10 +229,31 @@ func isDirWithinRoot(root, dir string) bool {
 	return err == nil && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
 }
 
+func safeCachedDir(root, candidate string) string {
+	if candidate == "" {
+		return ""
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return ""
+	}
+	realCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(realRoot, realCandidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return ""
+	}
+	return realCandidate
+}
+
 func findLocalDoc(dir string) (targetPath, kind string) {
-	readmePath := filepath.Join(dir, "README.md")
-	if fileExists(readmePath) {
-		return readmePath, "readme"
+	for _, name := range []string{"README.en.md", "README_EN.md", "README.md", "README.zh-CN.md", "README_zh-CN.md", "README.zh.md", "README_zh.md"} {
+		readmePath := filepath.Join(dir, name)
+		if fileExists(readmePath) {
+			return readmePath, "readme"
+		}
 	}
 	skillPath := filepath.Join(dir, "SKILL.md")
 	if fileExists(skillPath) {
@@ -229,20 +263,33 @@ func findLocalDoc(dir string) (targetPath, kind string) {
 }
 
 func readLocalBundledZh(dir, realDir string) (string, []byte) {
-	zhPath := filepath.Join(dir, "README_zh.md")
-	if !fileExists(zhPath) {
-		return zhPath, nil
+	for _, name := range []string{"README.zh-CN.md", "README_zh-CN.md", "README.zh.md", "README_zh.md"} {
+		zhPath := filepath.Join(dir, name)
+		if !fileExists(zhPath) {
+			continue
+		}
+		realZh, err := filepath.EvalSymlinks(zhPath)
+		if err != nil {
+			continue
+		}
+		relZh, err := filepath.Rel(realDir, realZh)
+		if err != nil || strings.HasPrefix(relZh, "..") || filepath.IsAbs(relZh) {
+			continue
+		}
+		zhBytes, _, err := readFileLimited(zhPath, maxDocBytes)
+		if err == nil && len(zhBytes) > 0 {
+			return zhPath, zhBytes
+		}
 	}
-	realZh, err := filepath.EvalSymlinks(zhPath)
-	if err != nil {
-		return zhPath, nil
+	return "", nil
+}
+
+func hashDocBytes(data []byte) string {
+	if len(data) == 0 {
+		return ""
 	}
-	relZh, err := filepath.Rel(realDir, realZh)
-	if err != nil || strings.HasPrefix(relZh, "..") {
-		return zhPath, nil
-	}
-	zhBytes, _, _ := readFileLimited(zhPath, maxDocBytes)
-	return zhPath, zhBytes
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // readFromLocalDir 从本地已安装目录安全读取说明文档。
@@ -275,17 +322,17 @@ func (l *DocLocator) readFromLocalDir(dir, catalogID string, builtin bool) *Loca
 	}
 
 	zhPath, zhBytes := readLocalBundledZh(dir, realDir)
-	revision := downloader.GitShortHash(dir)
-	if revision == "" {
-		revision = "local"
-	}
+	zhHash := hashDocBytes(zhBytes)
+	revision := "installed-package"
 
 	relPath, _ := filepath.Rel(dir, targetPath)
 	return &LocatedSource{
 		Content:  string(content),
 		SHA256:   hash,
+		Locale:   localeFromDocPath(targetPath),
 		ZhPath:   zhPath,
 		ZhBytes:  zhBytes,
+		ZhSHA256: zhHash,
 		IsSkill:  kind == "skill",
 		Builtin:  builtin,
 		LocalDir: dir,
@@ -334,7 +381,7 @@ func (l *DocLocator) readPluginCatalogDoc(entry *types.ExtCatalogRow, regEntry p
 	if me.Source.Type == pluginspec.SourceRelative || (me.Source.Type == pluginspec.SourceGitSubdir && me.Source.Path != "") {
 		relDir = me.Source.Path
 	}
-	targetDir := filepath.Join(mpDir, relDir)
+	targetDir := safeCachedDir(mpDir, filepath.Join(mpDir, filepath.FromSlash(relDir)))
 	if targetDir == "" || !dirExists(targetDir) {
 		return nil
 	}
@@ -349,27 +396,28 @@ func (l *DocLocator) readPluginCatalogDoc(entry *types.ExtCatalogRow, regEntry p
 		return nil
 	}
 
-	zhPath := filepath.Join(targetDir, "README_zh.md")
-	var zhBytes []byte
-	if fileExists(zhPath) {
-		zhBytes, _, _ = readFileLimited(zhPath, maxDocBytes)
-	}
-	rev := downloader.GitShortHash(mpDir)
+	zhPath, zhBytes := readLocalBundledZh(targetDir, targetDir)
+	zhHash := hashDocBytes(zhBytes)
+	rev := downloader.GitHeadHash(mpDir)
 	if rev == "" {
-		rev = entry.Version
+		rev = strings.TrimSpace(entry.Version)
+	}
+	if rev == "" {
+		rev = "marketplace-cache"
 	}
 	docRelPath := filepath.ToSlash(filepath.Join(relDir, filepath.Base(targetDoc)))
 	baseURL := ""
-	if strings.HasPrefix(entry.URL, "https://github.com/") {
-		ownerRepo := strings.TrimSuffix(strings.TrimPrefix(entry.URL, "https://github.com/"), ".git")
-		baseURL = "https://raw.githubusercontent.com/" + ownerRepo + "/" + rev + "/" + filepath.ToSlash(relDir)
+	if samePublicGitHubRepo(gitRemoteOrigin(mpDir), entry.URL) {
+		baseURL = publicGitHubBlobBase(entry.URL, rev, relDir)
 	}
 
 	return &LocatedSource{
 		Content:  string(content),
 		SHA256:   hash,
+		Locale:   localeFromDocPath(targetDoc),
 		ZhPath:   zhPath,
 		ZhBytes:  zhBytes,
+		ZhSHA256: zhHash,
 		IsSkill:  kind == "skill",
 		Builtin:  builtin,
 		LocalDir: targetDir,
@@ -384,10 +432,55 @@ func (l *DocLocator) readPluginCatalogDoc(entry *types.ExtCatalogRow, regEntry p
 	}
 }
 
+func gitRemoteOrigin(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func canonicalGitHubRepo(raw string) string {
+	raw = strings.TrimSpace(strings.TrimSuffix(raw, ".git"))
+	u, err := url.Parse(raw)
+	if err != nil || strings.ToLower(u.Hostname()) != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	if u.Scheme != "https" || strings.Trim(u.Path, "/") == "" {
+		return ""
+	}
+	return "https://github.com/" + strings.ToLower(strings.Trim(u.Path, "/"))
+}
+
+func samePublicGitHubRepo(actual, declared string) bool {
+	actualRepo, declaredRepo := canonicalGitHubRepo(actual), canonicalGitHubRepo(declared)
+	return actualRepo != "" && actualRepo == declaredRepo
+}
+
+func publicGitHubBlobBase(repoURL, revision, relDir string) string {
+	repo := canonicalGitHubRepo(repoURL)
+	decodedRevision, err := hex.DecodeString(revision)
+	if repo == "" || err != nil || len(decodedRevision) != 20 {
+		return ""
+	}
+	path := strings.Trim(filepath.ToSlash(filepath.Clean(relDir)), "/")
+	if path == "." {
+		path = ""
+	}
+	base := repo + "/blob/" + revision
+	if path != "" && path != ".." && !strings.HasPrefix(path, "../") && !strings.HasPrefix(path, "/") {
+		base += "/" + path
+	}
+	return base
+}
+
 func (l *DocLocator) readSkillCatalogDoc(entry *types.ExtCatalogRow, regEntry protocol.RegistryEntry, mpDir string, builtin bool) *LocatedSource {
-	targetDir := regEntry.SourceDir
-	if targetDir == "" || !dirExists(targetDir) {
-		targetDir = filepath.Join(mpDir, regEntry.Name)
+	targetDir := safeCachedDir(mpDir, regEntry.SourceDir)
+	if targetDir == "" {
+		targetDir = safeCachedDir(mpDir, filepath.Join(mpDir, filepath.FromSlash(regEntry.Name)))
+	}
+	if targetDir == "" {
+		return nil
 	}
 	skillPath := filepath.Join(targetDir, "SKILL.md")
 	if !fileExists(skillPath) {
@@ -397,20 +490,19 @@ func (l *DocLocator) readSkillCatalogDoc(entry *types.ExtCatalogRow, regEntry pr
 	if err != nil {
 		return nil
 	}
-	rev := downloader.GitShortHash(mpDir)
+	rev := strings.TrimSpace(entry.Version)
 	if rev == "" {
-		rev = entry.Version
+		rev = "marketplace-cache"
 	}
-	zhPath := filepath.Join(targetDir, "README_zh.md")
-	var zhBytes []byte
-	if fileExists(zhPath) {
-		zhBytes, _, _ = readFileLimited(zhPath, maxDocBytes)
-	}
+	zhPath, zhBytes := readLocalBundledZh(targetDir, targetDir)
+	zhHash := hashDocBytes(zhBytes)
 	return &LocatedSource{
 		Content:  string(content),
 		SHA256:   hash,
+		Locale:   "en",
 		ZhPath:   zhPath,
 		ZhBytes:  zhBytes,
+		ZhSHA256: zhHash,
 		IsSkill:  true,
 		Builtin:  builtin,
 		LocalDir: targetDir,
@@ -423,6 +515,17 @@ func (l *DocLocator) readSkillCatalogDoc(entry *types.ExtCatalogRow, regEntry pr
 			BaseURL:  "",
 		},
 	}
+}
+
+func localeFromDocPath(path string) string {
+	name := strings.ToLower(filepath.Base(path))
+	if name == "readme.en.md" || name == "readme_en.md" {
+		return "en"
+	}
+	if strings.Contains(name, ".zh-") || strings.Contains(name, "_zh-") || strings.Contains(name, ".zh.") || strings.Contains(name, "_zh.") {
+		return "zh-CN"
+	}
+	return "en"
 }
 
 // ResolveDocumentation 按 CONTRACT 解析文档。只读操作，不触发 LLM。
@@ -458,10 +561,19 @@ func (l *DocLocator) ResolveDocumentation(ctx context.Context, catalogID, reques
 	}
 
 	srcInfo := src.Info
+	if src.Locale == "zh-CN" {
+		resLocale := "zh-CN"
+		metrics.RecordExtensionDocRequest(ctx, "origin_zh", "ready", "zh-CN")
+		return &DocumentationResponse{
+			CatalogID: catalogID, RequestedLocale: requestedLocale, ResolvedLocale: &resLocale,
+			Status: "ready", Markdown: src.Content, Source: &srcInfo,
+			Translation: nil, Stale: false, FallbackReason: nil, TaskID: nil,
+		}, nil
+	}
 
-	// 1. 英文直接返回原文
+	// 明确语言文件优先；默认 README 沿用英文原文回退契约。
 	if requestedLocale == "en" {
-		resLocale := "en"
+		resLocale := src.Locale
 		metrics.RecordExtensionDocRequest(ctx, "origin", "ready", "en")
 		return &DocumentationResponse{
 			CatalogID:       catalogID,
@@ -488,7 +600,7 @@ func (l *DocLocator) ResolveDocumentation(ctx context.Context, catalogID, reques
 	}
 
 	// 5. 兜底展示当前原文，说明未翻译或内置维护中
-	resLocale := "en"
+	resLocale := src.Locale
 	reason := "untranslated"
 	if src.Builtin {
 		reason = "builtin_translation_managed"
@@ -515,15 +627,13 @@ func (l *DocLocator) resolveBundledZh(ctx context.Context, catalogID, requestedL
 	isReviewed := false
 	if l.repo != nil {
 		docEntry, _ := l.repo.GetDocIndexEntry(ctx, catalogID)
-		if docEntry != nil && strings.EqualFold(docEntry.ZhSourceSHA256, src.SHA256) && docEntry.ZhReview == "reviewed" {
+		if docEntry != nil && strings.EqualFold(docEntry.ZhSourceSHA256, src.SHA256) && strings.EqualFold(docEntry.ZhSHA256, src.ZhSHA256) && docEntry.ZhReview == "reviewed" {
 			isReviewed = true
 		}
 	}
 	reviewStatus := "unreviewed"
-	staleStatus := true
 	if isReviewed {
 		reviewStatus = "reviewed"
-		staleStatus = false
 	}
 	resLocale := "zh-CN"
 	metrics.RecordExtensionDocRequest(ctx, "origin_zh", "ready", "zh-CN")
@@ -537,10 +647,10 @@ func (l *DocLocator) resolveBundledZh(ctx context.Context, catalogID, requestedL
 		Translation: &DocTranslationInfo{
 			Origin:           "bundled",
 			Review:           reviewStatus,
-			SourceSHA256:     "",
+			SourceSHA256:     src.SHA256,
 			GeneratorVersion: "upstream",
 		},
-		Stale:          staleStatus,
+		Stale:          false,
 		FallbackReason: nil,
 		TaskID:         nil,
 	}
@@ -551,6 +661,9 @@ func (l *DocLocator) resolveCentralZh(ctx context.Context, catalogID, requestedL
 		return nil
 	}
 	docEntry, err := l.repo.GetDocIndexEntry(ctx, catalogID)
+	if (err != nil || docEntry == nil || docEntry.ZhSourceSHA256 != src.SHA256) && l.catalogAliases[catalogID] != "" {
+		docEntry, err = l.repo.GetDocIndexEntry(ctx, l.catalogAliases[catalogID])
+	}
 	if err != nil || docEntry == nil || docEntry.ZhPath == "" || docEntry.ZhSourceSHA256 != src.SHA256 {
 		return nil
 	}

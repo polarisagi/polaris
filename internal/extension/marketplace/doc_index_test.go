@@ -41,7 +41,7 @@ func (m *mockDocIndexRepo) GetDocIndexMeta(ctx context.Context, key string) (str
 }
 
 func TestSanitizeDocIndex(t *testing.T) {
-	catID := "polarisagi/polaris-plugins-official/weather-pro"
+	catID := "polarisagi/polaris-official/weather-pro"
 	expectedKey := DocumentKey(catID)
 	hashEn := strings.Repeat("a", 64)
 	hashZh := strings.Repeat("b", 64)
@@ -51,10 +51,10 @@ func TestSanitizeDocIndex(t *testing.T) {
 		GeneratedAt: "2026-11-15T02:00:00Z",
 		Entries: map[string]DocIndexEntry{
 			catID: {
-				MarketplaceID: "polarisagi/polaris-plugins-official",
+				MarketplaceID: "polarisagi/polaris-official",
 				DocumentKey:   expectedKey,
 				Source: DocSource{
-					RepoURL:  "https://github.com/polarisagi/polaris-plugins-official.git",
+					RepoURL:  "https://github.com/polarisagi/polaris-official.git",
 					Revision: "3dc809ae",
 					Path:     "plugins/weather-pro/README.md",
 					Kind:     "readme",

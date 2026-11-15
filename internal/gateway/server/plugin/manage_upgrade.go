@@ -50,7 +50,21 @@ func (h *PluginHandler) HandleUpgradePlugin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if catalogID == "" || catalogVersion == "" {
+	if catalogID == "" {
+		httputil.RespondError(w, "该扩展不支持在线升级检测", nil, http.StatusBadRequest)
+		return
+	}
+	if (extType == "skill" || extType == "plugin") && h.Catalog != nil {
+		resolvedVersion, resolveErr := h.Catalog.ResolveVersion(ctx, catalogID)
+		if resolveErr != nil {
+			httputil.RespondError(w, "插件来源无法解析升级目标", resolveErr, apperr.HTTPStatus(apperr.CodeOf(resolveErr)))
+			return
+		}
+		if resolvedVersion != "" {
+			catalogVersion = resolvedVersion
+		}
+	}
+	if catalogVersion == "" {
 		httputil.RespondError(w, "该扩展不支持在线升级检测", nil, http.StatusBadRequest)
 		return
 	}
@@ -75,6 +89,11 @@ func (h *PluginHandler) HandleUpgradePlugin(w http.ResponseWriter, r *http.Reque
 			Principal: "user"}); upErr != nil {
 			h.updateExtensionInstanceError(ctx, pluginID, upErr.Error())
 			httputil.RespondError(w, "Plugin upgrade failed", upErr, apperr.HTTPStatus(apperr.CodeOf(upErr)))
+			return
+		}
+		if err := h.DB.QueryRowContext(ctx, `SELECT installed_version FROM extension_instances WHERE id=?`, pluginID).Scan(&newVersion); err != nil {
+			httpErr := apperr.Wrap(apperr.CodeInternal, "HandleUpgradePlugin: read installed version", err)
+			httputil.RespondError(w, "Plugin upgrade completed but its version could not be read", httpErr, http.StatusInternalServerError)
 			return
 		}
 	}

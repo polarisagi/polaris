@@ -42,27 +42,59 @@ type CatalogInstallRequest struct {
 
 // installCtx 一次安装（含依赖链）的共享上下文。
 type installCtx struct {
-	principal  string
-	bypassAuth bool
-	rootAllow  map[string]bool // 根插件所在市场的跨市场白名单（Claude：只有根市场的白名单生效）
-	rootMkt    string
-	chain      []string
+	principal       string
+	bypassAuth      bool
+	rootAllow       map[string]bool // 根插件所在市场的跨市场白名单（Claude：只有根市场的白名单生效）
+	rootMkt         string
+	chain           []string
+	componentPolicy string
+	skillNamespace  string
 }
 
 // Install 同步执行安装（调用方自行放入后台）。返回扩展实例 ID。
 func (c *CatalogInstaller) Install(ctx context.Context, req CatalogInstallRequest) (string, error) {
-	row, payload, err := c.catalogEntry(ctx, req.CatalogID)
+	row, payload, namespace, err := c.catalogEntry(ctx, req.CatalogID)
 	if err != nil {
 		return "", err
 	}
-	ic := &installCtx{principal: req.Principal, bypassAuth: req.BypassAuth, rootAllow: map[string]bool{}, rootMkt: payload.MarketplaceName}
-	for _, m := range payload.AllowCrossDeps {
-		ic.rootAllow[m] = true
+	ic, err := c.installContext(ctx, req, row, payload, namespace)
+	if err != nil {
+		return "", err
+	}
+	if err := c.rejectDuplicateAliasInstall(ctx, row.ID, req.ExtensionID); err != nil {
+		return "", err
 	}
 	return c.install(ctx, ic, row, payload, "", req.ExtensionID)
 }
 
-func (c *CatalogInstaller) catalogEntry(ctx context.Context, id string) (*types.ExtCatalogRow, protocol.RegistryEntry, error) {
+func (c *CatalogInstaller) catalogEntry(ctx context.Context, id string) (*types.ExtCatalogRow, protocol.RegistryEntry, string, error) {
+	source, target, ok := c.sync.legacyCatalogTarget(id)
+	if !ok {
+		row, payload, err := c.catalogEntryDirect(ctx, id)
+		return row, payload, "", err
+	}
+	return c.legacyCatalogEntry(ctx, source, target, id)
+}
+
+func (c *CatalogInstaller) legacyCatalogEntry(ctx context.Context, source protocol.Marketplace, target, id string) (*types.ExtCatalogRow, protocol.RegistryEntry, string, error) {
+	if _, err := c.sync.trustedMarketplace(ctx, source.ID); err != nil {
+		return nil, protocol.RegistryEntry{}, "", err
+	}
+	row, payload, err := c.catalogEntryDirect(ctx, target)
+	if err != nil {
+		if _, syncErr := c.sync.Sync(ctx, source, false); syncErr != nil {
+			return nil, protocol.RegistryEntry{}, "", syncErr
+		}
+		row, payload, err = c.catalogEntryDirect(ctx, target)
+	}
+	if err != nil {
+		return nil, protocol.RegistryEntry{}, "", err
+	}
+	row.ID = id
+	return row, payload, skillNamespaceFromLegacyID(id), nil
+}
+
+func (c *CatalogInstaller) catalogEntryDirect(ctx context.Context, id string) (*types.ExtCatalogRow, protocol.RegistryEntry, error) {
 	row, err := c.extRepo.GetCatalogEntry(ctx, id)
 	if err != nil || row == nil {
 		return nil, protocol.RegistryEntry{}, apperr.New(apperr.CodeNotFound, "catalog entry not found: "+id)
@@ -72,6 +104,67 @@ func (c *CatalogInstaller) catalogEntry(ctx context.Context, id string) (*types.
 		return nil, protocol.RegistryEntry{}, apperr.Wrap(apperr.CodeInvalidInput, "catalog entry "+id, err)
 	}
 	return row, payload, nil
+}
+
+// 升级入口按可信来源映射解析已退役的目录身份。
+func (c *CatalogInstaller) ResolveVersion(ctx context.Context, id string) (string, error) {
+	if source, target, ok := c.sync.legacyCatalogTarget(id); ok {
+		if _, err := c.sync.trustedMarketplace(ctx, source.ID); err != nil {
+			return "", err
+		}
+		rows, err := c.sync.Sync(ctx, source, false)
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			if row.ID == target {
+				return row.Version, nil
+			}
+		}
+		return "", apperr.New(apperr.CodeNotFound, "CatalogInstaller: replacement package not found: "+target)
+	}
+	row, _, err := c.catalogEntryDirect(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return row.Version, nil
+}
+
+func (c *CatalogInstaller) installContext(ctx context.Context, req CatalogInstallRequest, row *types.ExtCatalogRow, payload protocol.RegistryEntry, namespace string) (*installCtx, error) {
+	ic := &installCtx{principal: req.Principal, bypassAuth: req.BypassAuth, rootAllow: map[string]bool{}, rootMkt: payload.MarketplaceName, skillNamespace: namespace}
+	for _, m := range payload.AllowCrossDeps {
+		ic.rootAllow[m] = true
+	}
+	configured, ok := c.sync.trusted[row.MarketplaceID]
+	if row.MarketplaceID == "anthropic/knowledge-work-plugins" && !ok {
+		return nil, apperr.New(apperr.CodeForbidden, "CatalogInstaller: required built-in skills-only policy is unavailable")
+	}
+	if ok && trustedEntryPolicy(configured, canonicalCatalogID(configured, row.ID)) {
+		if _, err := c.sync.trustedMarketplace(ctx, row.MarketplaceID); err != nil {
+			return nil, err
+		}
+		ic.componentPolicy = ComponentPolicySkillsOnly
+	}
+	return ic, nil
+}
+
+func (c *CatalogInstaller) rejectDuplicateAliasInstall(ctx context.Context, catalogID, sameInstance string) error {
+	for _, source := range c.sync.trusted {
+		canonicalID := canonicalCatalogID(source, catalogID)
+		if canonicalID == catalogID && !c.sync.isAliasFor(source, catalogID) {
+			continue
+		}
+		instances, err := c.extRepo.ListInstances(ctx)
+		if err != nil {
+			return apperr.Wrap(apperr.CodeOf(err), "CatalogInstaller: list alias instances", err)
+		}
+		for _, inst := range instances {
+			if inst.ID != sameInstance && canonicalCatalogID(source, inst.CatalogID) == canonicalID {
+				return apperr.New(apperr.CodeAlreadyExists, "CatalogInstaller: equivalent knowledge-work package already installed: "+inst.ID)
+			}
+		}
+	}
+	return nil
 }
 
 func (c *CatalogInstaller) install(ctx context.Context, ic *installCtx, row *types.ExtCatalogRow, payload protocol.RegistryEntry,
@@ -92,6 +185,7 @@ func (c *CatalogInstaller) install(ctx context.Context, ic *installCtx, row *typ
 	req := protocol.ExtensionInstallRequest{Principal: ic.principal, ExtensionID: extID, CatalogID: row.ID, Name: payload.Name,
 		ExtType: row.Type, TrustTier: row.TrustTier, Publisher: row.Publisher, Config: config, BypassAuth: ic.bypassAuth,
 		MarketplaceEntry: payload.Entry}
+	req.ComponentPolicy, req.SkillNamespace = ic.componentPolicy, ic.skillNamespace
 	if err := c.mgr.InstallExtension(ctx, req); err != nil {
 		return "", apperr.Wrap(apperr.CodeOf(err), "CatalogInstaller", err)
 	}
@@ -134,23 +228,37 @@ func (c *CatalogInstaller) materialize(ctx context.Context, ic *installCtx, row 
 	if err != nil {
 		return "", err
 	}
-	fetched, err := c.fetcher.Fetch(ctx, src, ref, dest)
+	var fetched Fetched
+	if ic.componentPolicy == ComponentPolicySkillsOnly && src.Type == pluginspec.SourceRelative {
+		fetched, err = c.fetcher.GetTrustedRelative(src, c.sync.MarketplaceDir(row.MarketplaceID), dest)
+	} else {
+		fetched, err = c.fetcher.Fetch(ctx, src, ref, dest)
+	}
 	if err != nil {
 		return "", apperr.Wrap(apperr.CodeOf(err), "CatalogInstaller: fetch "+payload.Name, err)
 	}
-	return firstNonEmpty(fetched.Version, version), c.installDependencies(ctx, ic, dest, &entry, payload.MarketplaceName)
+	if ic.componentPolicy == ComponentPolicySkillsOnly {
+		if err := projectSkillsOnly(dest, payload, fetched.RootLegalFiles); err != nil {
+			return "", err
+		}
+		return firstNonEmpty(fetched.Revision, fetched.Version, version), nil
+	}
+	return firstNonEmpty(fetched.Version, version, fetched.Revision), c.installDependencies(ctx, ic, dest, &entry, payload.MarketplaceName)
 }
 
 // Upgrade 按目录条目当前版本原地升级已安装实例：先取回到暂存目录（含新增依赖），成功后再替换
 // 安装目录——取回失败时原安装保持不动。
 func (c *CatalogInstaller) Upgrade(ctx context.Context, req CatalogInstallRequest) error {
-	row, payload, err := c.catalogEntry(ctx, req.CatalogID)
+	row, payload, namespace, err := c.catalogEntry(ctx, req.CatalogID)
 	if err != nil {
 		return err
 	}
-	ic := &installCtx{principal: req.Principal, bypassAuth: req.BypassAuth, rootAllow: map[string]bool{}, rootMkt: payload.MarketplaceName}
-	for _, m := range payload.AllowCrossDeps {
-		ic.rootAllow[m] = true
+	ic, err := c.installContext(ctx, req, row, payload, namespace)
+	if err != nil {
+		return err
+	}
+	if err := c.rejectDuplicateAliasInstall(ctx, row.ID, req.ExtensionID); err != nil {
+		return err
 	}
 	return c.upgradeTo(ctx, ic, row, payload, "", req.ExtensionID)
 }
@@ -184,7 +292,7 @@ func (c *CatalogInstaller) upgradeTo(ctx context.Context, ic *installCtx, row *t
 	os.RemoveAll(old) //nolint:errcheck
 	installReq := protocol.ExtensionInstallRequest{Principal: ic.principal, ExtensionID: extID, CatalogID: row.ID,
 		Name: payload.Name, ExtType: row.Type, TrustTier: row.TrustTier, Publisher: row.Publisher, Config: "{}",
-		MarketplaceEntry: payload.Entry}
+		MarketplaceEntry: payload.Entry, ComponentPolicy: ic.componentPolicy, SkillNamespace: ic.skillNamespace}
 	if err := c.mgr.CompleteInstall(ctx, installReq, dest); err != nil {
 		return apperr.Wrap(apperr.CodeOf(err), "CatalogInstaller: upgrade "+payload.Name, err)
 	}
@@ -258,7 +366,7 @@ func (c *CatalogInstaller) installDependency(ctx context.Context, ic *installCtx
 		slog.Warn("marketplace: dependency not found in marketplace", "dependency", key, "required_by", requiredBy)
 		return nil
 	}
-	_, payload, err := c.catalogEntry(ctx, row.ID)
+	_, payload, _, err := c.catalogEntry(ctx, row.ID)
 	if err != nil {
 		return err
 	}

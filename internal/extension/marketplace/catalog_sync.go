@@ -27,6 +27,7 @@ type CatalogSync struct {
 	registry *MCPMarketplaceClient
 	http     network.SafeHTTPClient
 	cacheDir string
+	trusted  map[string]protocol.Marketplace
 }
 
 func NewCatalogSync(extRepo protocol.ExtensionRepository, registry *MCPMarketplaceClient, httpClient network.SafeHTTPClient, cacheDir string) *CatalogSync {
@@ -64,15 +65,11 @@ func (s *CatalogSync) Sync(ctx context.Context, mp protocol.Marketplace, localOn
 }
 
 func (s *CatalogSync) entries(ctx context.Context, mp protocol.Marketplace, localOnly bool) ([]protocol.RegistryEntry, error) {
+	if err := s.validateTrustedIdentity(mp); err != nil {
+		return nil, err
+	}
 	if mp.Type == "mcp" {
-		if localOnly || s.registry == nil {
-			return nil, apperr.New(apperr.CodeUnimplemented, "CatalogSync: MCP registry unavailable")
-		}
-		entries, err := s.registry.ListRegistry(ctx, mp.RepoURL)
-		for i := range entries {
-			entries[i].ID = mp.ID + "/" + entries[i].Name
-		}
-		return entries, err
+		return s.mcpEntries(ctx, mp, localOnly)
 	}
 	root, fromURL, err := s.materialize(ctx, mp, localOnly)
 	if err != nil {
@@ -84,13 +81,88 @@ func (s *CatalogSync) entries(ctx context.Context, mp protocol.Marketplace, loca
 	} else if entries, err = pluginEntries(mp, root, fromURL); err != nil {
 		return nil, err
 	}
+	if err := s.applyTrustedPolicy(entries, mp); err != nil {
+		return nil, err
+	}
 	// 条目无版本时以市场仓库提交作为版本（升级检测用）。
-	if hash := downloader.GitShortHash(root); hash != "" {
+	if hash := downloader.GitHeadHash(root); hash != "" {
 		for i := range entries {
 			entries[i].Version = firstNonEmpty(entries[i].Version, hash)
 		}
 	}
 	return entries, nil
+}
+
+func (s *CatalogSync) validateTrustedIdentity(mp protocol.Marketplace) error {
+	configured, ok := s.trusted[mp.ID]
+	if !ok {
+		if mp.ID == KnowledgeWorkPluginsMarketplaceID {
+			return apperr.New(apperr.CodeForbidden, "CatalogSync: required trusted source policy is unavailable")
+		}
+		return nil
+	}
+	if mp.RepoURL != configured.RepoURL || mp.Type != configured.Type {
+		return apperr.New(apperr.CodeForbidden, "CatalogSync: trusted marketplace identity mismatch for "+mp.ID)
+	}
+	return nil
+}
+
+func (s *CatalogSync) mcpEntries(ctx context.Context, mp protocol.Marketplace, localOnly bool) ([]protocol.RegistryEntry, error) {
+	if localOnly || s.registry == nil {
+		return nil, apperr.New(apperr.CodeUnimplemented, "CatalogSync: MCP registry unavailable")
+	}
+	entries, err := s.registry.ListRegistry(ctx, mp.RepoURL)
+	for i := range entries {
+		entries[i].ID = mp.ID + "/" + entries[i].Name
+	}
+	return entries, err
+}
+
+func (s *CatalogSync) applyTrustedPolicy(entries []protocol.RegistryEntry, mp protocol.Marketplace) error {
+	configured, ok := s.trusted[mp.ID]
+	if !ok {
+		if mp.ID == KnowledgeWorkPluginsMarketplaceID {
+			return apperr.New(apperr.CodeForbidden, "CatalogSync: required built-in skills-only policy is unavailable")
+		}
+		return nil
+	}
+	if configured.RepoURL != mp.RepoURL {
+		return apperr.New(apperr.CodeForbidden, "CatalogSync: trusted marketplace URL mismatch for "+mp.ID)
+	}
+	if configured.ComponentPolicy != "" && configured.ComponentPolicy != ComponentPolicySkillsOnly {
+		return apperr.New(apperr.CodeForbidden, "CatalogSync: unsupported component policy for "+mp.ID)
+	}
+	if err := validateCatalogAliases(configured); err != nil {
+		return err
+	}
+	for i := range entries {
+		if trustedEntryPolicy(configured, entries[i].ID) {
+			entries[i].ComponentPolicy = configured.ComponentPolicy
+		}
+		for oldID, targetID := range configured.CatalogAliases {
+			if targetID == entries[i].ID {
+				entries[i].LegacyCatalogIDs = append(entries[i].LegacyCatalogIDs, oldID)
+			}
+		}
+	}
+	return nil
+}
+
+func validateCatalogAliases(source protocol.Marketplace) error {
+	seen := map[string]bool{}
+	for oldID, targetID := range source.CatalogAliases {
+		if !strings.HasPrefix(oldID, "polarisagi/polaris-official/polaris-knowledge-work-") ||
+			!strings.HasPrefix(targetID, source.ID+"/") || seen[targetID] {
+			return apperr.New(apperr.CodeInvalidInput, "CatalogSync: invalid legacy catalog mapping in "+source.ID)
+		}
+		legacy := strings.TrimPrefix(oldID, "polarisagi/polaris-official/polaris-knowledge-work-")
+		target := strings.TrimPrefix(targetID, source.ID+"/")
+		if legacy == "" || legacy != target {
+			return apperr.New(apperr.CodeInvalidInput, "CatalogSync: legacy mapping does not match source package")
+		}
+		seen[targetID] = true
+	}
+	return nil
 }
 
 // materialize 取得市场根目录：git 仓库（clone / pull）、本地目录，或直链 marketplace.json。

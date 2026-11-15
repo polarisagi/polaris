@@ -65,6 +65,7 @@ function createRealStore(options = {}) {
         }
         if (name === 'i18n') return i18n
         if (name === 'plugins') return storeInstance
+        if (name === 'toast') return { show() {} }
         return {}
       }
     },
@@ -118,6 +119,31 @@ function createRealStore(options = {}) {
   vm.runInContext(pluginsJsCode, ctx)
   return { store: storeInstance, ctx, activeTimeouts }
 }
+
+test('Extension detail opens README first and preserves explicit setup navigation', async () => {
+  const requests = []
+  const { store } = createRealStore({
+    fetchImpl: async (url) => {
+      requests.push(String(url))
+      return { ok: true, status: 200, json: async () => fixtureReady }
+    }
+  })
+  const entry = { id: 'anthropic/knowledge-work-plugins/finance', component_policy: 'skills_only' }
+  const row = { id: 'pl_finance', catalog_id: entry.id, setup: { tool: 'setup' } }
+  store.catalog = [entry]
+
+  store.openDetail(row)
+  assert.equal(store.detailTab, 'docs')
+  assert.equal(store.docLocale, 'zh-CN')
+  assert.ok(requests[0]?.includes('/v1/plugins/documentation?'))
+  assert.ok(requests[0]?.includes('locale=zh-CN'))
+  assert.ok(requests[0]?.includes(encodeURIComponent(entry.id)))
+
+  requests.length = 0
+  store.openDetail(row, 'setup')
+  assert.equal(store.detailTab, 'setup')
+  assert.ok(requests.every(url => !url.includes('/v1/plugins/documentation')), 'an explicit settings entry must not be replaced with README navigation')
+})
 
 // ============================================================================
 // B1 回归测试：HTML Sanitizer 未知标签递归清理与 XSS 防御
@@ -182,10 +208,10 @@ test('B2 TargetCatalogId: normal catalog market entry uses entry.id', () => {
   const { store } = createRealStore()
 
   const catalogEntry = {
-    id: 'polarisagi/polaris-plugins-official/weather-pro',
+    id: 'polarisagi/polaris-official/weather-pro',
     name: 'Weather Pro'
   }
-  assert.equal(store.targetCatalogId(catalogEntry), 'polarisagi/polaris-plugins-official/weather-pro')
+  assert.equal(store.targetCatalogId(catalogEntry), 'polarisagi/polaris-official/weather-pro')
 })
 
 test('B2 loadDocumentation: requests documentation using target catalog ID, never pl_xxx', async () => {
@@ -204,10 +230,10 @@ test('B2 loadDocumentation: requests documentation using target catalog ID, neve
   store.showDetail = true
   store.detail = {
     id: 'pl_runtime_987654',
-    catalog_id: 'polarisagi/polaris-plugins-official/weather-pro'
+    catalog_id: 'polarisagi/polaris-official/weather-pro'
   }
   store.catalog = [
-    { id: 'polarisagi/polaris-plugins-official/weather-pro', type: 'plugin' }
+    { id: 'polarisagi/polaris-official/weather-pro', type: 'plugin' }
   ]
 
   const entry = store.currentDocEntry()
@@ -215,7 +241,7 @@ test('B2 loadDocumentation: requests documentation using target catalog ID, neve
 
   assert.ok(requestedUrl, 'fetch should have been called')
   const parsed = new URL(requestedUrl, 'https://example.test')
-  assert.equal(parsed.searchParams.get('catalog_id'), 'polarisagi/polaris-plugins-official/weather-pro')
+  assert.equal(parsed.searchParams.get('catalog_id'), 'polarisagi/polaris-official/weather-pro')
   assert.notEqual(parsed.searchParams.get('catalog_id'), 'pl_runtime_987654')
 })
 
@@ -281,12 +307,12 @@ test('B3 docNeedsTranslation: returns false when target translation is already r
 test('B3 Builtin vs Custom entry visibility logic', () => {
   const { store } = createRealStore({ lang: 'zh' })
   store.marketplaces = [
-    { id: 'polarisagi/polaris-plugins-official', is_builtin: 1 }
+    { id: 'polarisagi/polaris-official', is_builtin: 1 }
   ]
 
   const builtinEntry = {
-    id: 'polarisagi/polaris-plugins-official/weather-pro',
-    marketplace_id: 'polarisagi/polaris-plugins-official'
+    id: 'polarisagi/polaris-official/weather-pro',
+    marketplace_id: 'polarisagi/polaris-official'
   }
   const customEntry = {
     id: 'community-market/weather-pro',
@@ -480,7 +506,7 @@ test('Full Integration: loadDocumentation handles Session A documentation-ready 
   assert.equal(store.docError, null)
   assert.ok(store.doc)
   assert.equal(store.doc.status, 'ready')
-  assert.equal(store.doc.catalog_id, 'polarisagi/polaris-plugins-official/weather-pro')
+  assert.equal(store.doc.catalog_id, 'polarisagi/polaris-official/weather-pro')
 
   const renderedHtml = renderDocMarkdown(store.doc.markdown, store.doc.source?.base_url)
   assert.match(renderedHtml, /<h1[^>]*>天气查询专业版<\/h1>/)
@@ -508,4 +534,29 @@ test('Full Integration: loadDocumentation handles Session A documentation-missin
   assert.equal(store.doc.fallback_reason, 'no_source_document')
   assert.equal(store.hasDocSource(), false)
   assert.equal(store.docNeedsTranslation(), false)
+})
+
+test('Legacy detail and removal use the installed instance while retaining canonical display policy', () => {
+  const { store } = createRealStore()
+  const legacy = 'polarisagi/polaris-official/polaris-knowledge-work-finance'
+  const row = { id: 'pl_old', catalog_id: legacy }
+  const entry = { id: 'anthropic/knowledge-work-plugins/finance', instance_id: 'ext_old', legacy_catalog_ids: [legacy], component_policy: 'skills_only', source_conflict: true }
+  store.installedIndex = { ext_old: row }
+  assert.equal(store.installedPluginFor(entry), row)
+  store.catalog = [entry]
+  store.detail = row
+  store.showDetail = true
+  const documentEntry = store.currentDocEntry()
+  assert.equal(store.targetCatalogId(documentEntry), legacy)
+  assert.equal(documentEntry.component_policy, 'skills_only')
+})
+
+test('Removing an aliased installed card targets its real legacy catalog source', async () => {
+  const requests = []
+  const { store } = createRealStore({ fetchImpl: async (url, init) => { requests.push([url, init?.method]); return { ok: true } } })
+  const legacy = 'polarisagi/polaris-official/polaris-knowledge-work-finance'
+  store.installedIndex = { ext_old: { catalog_id: legacy } }
+  store.load = async () => {}
+  await store.uninstall({ id: 'anthropic/knowledge-work-plugins/finance', instance_id: 'ext_old', source_conflict: true })
+  assert.deepEqual(requests, [[`/v1/plugins/${encodeURIComponent(legacy)}`, 'DELETE']])
 })

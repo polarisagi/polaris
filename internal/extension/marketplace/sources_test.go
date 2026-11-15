@@ -13,11 +13,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/polarisagi/polaris/internal/extension/pluginspec"
+	"github.com/polarisagi/polaris/internal/protocol"
 	"github.com/polarisagi/polaris/internal/security/network"
 	"github.com/polarisagi/polaris/pkg/apperr"
 )
@@ -59,6 +61,61 @@ func TestFetch_RelativeSkipsSymlinks(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dest, "leak")); err == nil {
 		t.Fatal("symlinks must not be copied")
+	}
+}
+
+func TestGetTrustedRelative_ResolvedMarketplaceSourceCarriesRevisionAndRepositoryLicense(t *testing.T) {
+	root := t.TempDir()
+	writeFile := func(path, contents string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(filepath.Join(root, ".claude-plugin", "marketplace.json"), `{"name":"kwp","owner":{"name":"Anthropic"},"plugins":[{"name":"finance","source":"./finance"}]}`)
+	writeFile(filepath.Join(root, "LICENSE"), "repository license")
+	writeFile(filepath.Join(root, "finance", "LICENSE"), "package-specific license")
+	writeFile(filepath.Join(root, "finance", "plugin.json"), `{"name":"finance","version":"1.0.0","extensions":{"ai.polarisagi":{"skills":"./skills/"}}}`)
+	writeFile(filepath.Join(root, "finance", "skills", "forecast", "SKILL.md"), "---\nname: forecast\ndescription: Forecast\n---\nDo it.")
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"}, {"add", "."}, {"commit", "-qm", "fixture"}} {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	mp, err := pluginspec.GetMarketplace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mp.Plugins) != 1 {
+		t.Fatalf("marketplace entries: %d", len(mp.Plugins))
+	}
+	src := mp.Plugins[0].Source
+	if !filepath.IsAbs(src.Path) {
+		t.Fatalf("parser should resolve relative source to absolute path: %q", src.Path)
+	}
+	dest := filepath.Join(t.TempDir(), "package")
+	fetched, err := testFetcher(t, nil).GetTrustedRelative(src, root, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fetched.Revision) != 40 {
+		t.Fatalf("expected full git revision, got %q", fetched.Revision)
+	}
+	if string(fetched.RootLegalFiles["LICENSE"]) != "repository license" {
+		t.Fatalf("repository license not bound to fetched package: %#v", fetched.RootLegalFiles)
+	}
+	if err := projectSkillsOnly(dest, protocol.RegistryEntry{Name: "finance", Version: "1.0.0"}, fetched.RootLegalFiles); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"LICENSE": "package-specific license", "REPOSITORY-LICENSE": "repository license", "skills/forecast/SKILL.md": "---\nname: forecast\ndescription: Forecast\n---\nDo it."} {
+		got, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(path)))
+		if err != nil || string(got) != want {
+			t.Fatalf("%s: got %q err=%v, want %q", path, got, err, want)
+		}
 	}
 }
 

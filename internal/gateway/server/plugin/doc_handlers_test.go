@@ -174,13 +174,13 @@ func setupTestPluginHandler(t *testing.T) (*PluginHandler, *mockDocExtensionRepo
 		},
 		{
 			ID:          "inst_builtin_weather",
-			CatalogID:   "polarisagi/polaris-plugins-official/weather-pro",
+			CatalogID:   "polarisagi/polaris-official/weather-pro",
 			Origin:      "builtin",
 			InstallPath: filepath.Join(instDir, "builtin", "weather-pro"),
 		},
 	}
-	repo.markets["polarisagi/polaris-plugins-official"] = protocol.Marketplace{
-		ID:        "polarisagi/polaris-plugins-official",
+	repo.markets["polarisagi/polaris-official"] = protocol.Marketplace{
+		ID:        "polarisagi/polaris-official",
 		IsBuiltin: 1,
 	}
 
@@ -262,7 +262,7 @@ func TestHandleCreatePluginTranslation_BuiltinRejected(t *testing.T) {
 
 	// 对内置扩展 POST 触发翻译必须强制返回 403 及稳定错误码 builtin_translation_managed
 	body := map[string]string{
-		"catalog_id":    "polarisagi/polaris-plugins-official/weather-pro",
+		"catalog_id":    "polarisagi/polaris-official/weather-pro",
 		"locale":        "zh-CN",
 		"source_sha256": hash,
 	}
