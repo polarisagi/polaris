@@ -300,6 +300,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// 子 Agent 定义（插件 agents/ + 项目/用户 agents 目录，Claude .md / Codex .toml；ADR-0103 决策三）
 	mux.HandleFunc("GET /v1/agents", s.pluginHandler.HandleListAgents)
 	mux.HandleFunc("GET /v1/experts", s.pluginHandler.HandleListExperts)
+	mux.HandleFunc("GET /v1/experts/catalog", s.pluginHandler.HandleListExpertsCatalog)
 	mux.HandleFunc("GET /v1/hooks", s.pluginHandler.HandleListHooks)
 	mux.HandleFunc("POST /v1/hooks/trust", s.pluginHandler.HandleTrustHook)
 	mux.HandleFunc("DELETE /v1/hooks/trust", s.pluginHandler.HandleRevokeHookTrust)

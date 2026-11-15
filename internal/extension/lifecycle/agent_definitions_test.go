@@ -80,3 +80,150 @@ func TestAgentDefinitionProvider_MissingPreloadSkillFails(t *testing.T) {
 		t.Fatal("agent from another data dir must not resolve")
 	}
 }
+
+func TestAgentDefinitionProvider_ListExperts(t *testing.T) {
+	extRepo := newTestExtRepo(t)
+	root := t.TempDir()
+	agentPath := filepath.Join(root, "agents", "researcher.md")
+	writeTestFile(t, agentPath, "---\ndescription: Lead researcher\ntools: Read\n---\nResearch.")
+
+	escapeDir := t.TempDir()
+	escapeAgentPath := filepath.Join(escapeDir, "escaped.md")
+	writeTestFile(t, escapeAgentPath, "---\ndescription: Escaped\n---\nEscaped.")
+
+	validManifest := `{
+		"name": "research-pkg",
+		"agents": [
+			{"name": "researcher", "file": "` + agentPath + `"}
+		],
+		"experts": [
+			{
+				"id": "expert-researcher",
+				"type": "agent",
+				"entryAgent": "researcher",
+				"displayName": {"zh": "研究员", "en": "Researcher"},
+				"description": {"zh": "研究描述", "en": "Research desc"}
+			}
+		]
+	}`
+
+	escapedManifest := `{
+		"name": "escape-pkg",
+		"agents": [
+			{"name": "escaped", "file": "` + escapeAgentPath + `"}
+		],
+		"experts": [
+			{
+				"id": "expert-escaped",
+				"type": "agent",
+				"entryAgent": "escaped",
+				"displayName": {"zh": "逃逸", "en": "Escape"},
+				"description": {"zh": "逃逸描述", "en": "Escape desc"}
+			}
+		]
+	}`
+
+	missingAgentManifest := `{
+		"name": "missing-pkg",
+		"agents": [],
+		"experts": [
+			{
+				"id": "expert-missing",
+				"type": "agent",
+				"entryAgent": "missing-agent",
+				"displayName": {"zh": "缺失", "en": "Missing"},
+				"description": {"zh": "缺失描述", "en": "Missing desc"}
+			}
+		]
+	}`
+
+	ctx := context.Background()
+
+	// 1. 正常启用插件
+	if err := extRepo.UpsertPlugin(ctx, types.PluginRow{
+		ID:          "pl_research",
+		Name:        "research-pkg",
+		InstallPath: root,
+		Enabled:     true,
+		Manifest:    validManifest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 停用插件（Enabled = false，必须被忽略）
+	if err := extRepo.UpsertPlugin(ctx, types.PluginRow{
+		ID:          "pl_disabled",
+		Name:        "disabled-pkg",
+		InstallPath: root,
+		Enabled:     false,
+		Manifest:    validManifest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 损坏 Manifest 插件（必须记录诊断并跳过，不能 panic 或让整体失败）
+	if err := extRepo.UpsertPlugin(ctx, types.PluginRow{
+		ID:          "pl_corrupt",
+		Name:        "corrupt-pkg",
+		InstallPath: root,
+		Enabled:     true,
+		Manifest:    `{invalid json`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. 越界文件逃逸插件（必须记录诊断并拒绝入口）
+	if err := extRepo.UpsertPlugin(ctx, types.PluginRow{
+		ID:          "pl_escape",
+		Name:        "escape-pkg",
+		InstallPath: root,
+		Enabled:     true,
+		Manifest:    escapedManifest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. 缺失 EntryAgent 声明插件（必须记录诊断并拒绝入口）
+	if err := extRepo.UpsertPlugin(ctx, types.PluginRow{
+		ID:          "pl_missing",
+		Name:        "missing-pkg",
+		InstallPath: root,
+		Enabled:     true,
+		Manifest:    missingAgentManifest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	provider := NewAgentDefinitionProvider(extRepo, t.TempDir(), nil, nil)
+	experts, diags, err := provider.ListExperts(ctx)
+	if err != nil {
+		t.Fatalf("ListExperts failed: %v", err)
+	}
+
+	// 仅 pl_research 的 expert-researcher 应该成功解析为可运行专家
+	if len(experts) != 1 {
+		t.Fatalf("expected 1 valid expert, got %d: %+v", len(experts), experts)
+	}
+	if experts[0].ID != "expert-researcher" || experts[0].PluginID != "pl_research" {
+		t.Fatalf("unexpected expert: %+v", experts[0])
+	}
+
+	// 验证诊断信息：corrupt manifest, escape, missing agent 均产生了诊断
+	if len(diags) < 3 {
+		t.Fatalf("expected at least 3 diagnostics for corrupt, escape, missing, got %d: %+v", len(diags), diags)
+	}
+
+	// 验证 ResolveNamedExpert
+	profile, ed, err := provider.ResolveNamedExpert(ctx, "research-pkg:researcher")
+	if err != nil || profile == nil || ed == nil {
+		t.Fatalf("ResolveNamedExpert failed: %v", err)
+	}
+	if profile.Name != "research-pkg:researcher" {
+		t.Fatalf("resolved unexpected profile: %+v", profile)
+	}
+
+	// 未知专家应返回 NotFound
+	if _, _, err := provider.ResolveNamedExpert(ctx, "nonexistent:agent"); !apperr.IsCode(err, apperr.CodeNotFound) {
+		t.Fatalf("expected NotFound for unknown expert, got %v", err)
+	}
+}

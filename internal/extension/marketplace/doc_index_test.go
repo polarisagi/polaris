@@ -65,7 +65,7 @@ func TestSanitizeDocIndex(t *testing.T) {
 					"zh-CN": {
 						Path:             "zh-CN/weather-pro/README_zh.md",
 						SHA256:           hashZh,
-						Origin:           "upstream",
+						Origin:           "human",
 						Review:           "reviewed",
 						SourceSHA256:     hashEn,
 						GeneratorVersion: "v1.0.0",
@@ -97,6 +97,46 @@ func TestSanitizeDocIndex(t *testing.T) {
 	}
 	if _, err := SanitizeDocIndex(badIdx); err == nil {
 		t.Fatal("expected error for bad doc index entry, got nil")
+	}
+
+	// 测试 tmeet 的 origin="human" 能够成功通过校验
+	tmeetID := "polarisagi/polaris-official/polaris-mcp-tmeet"
+	tmeetKey := DocumentKey(tmeetID)
+	tmeetHashEn := strings.Repeat("e", 64)
+	tmeetHashZh := strings.Repeat("f", 64)
+	tmeetIdx := &DocIndex{
+		Schema:      1,
+		GeneratedAt: "2026-11-15T02:00:00Z",
+		Entries: map[string]DocIndexEntry{
+			tmeetID: {
+				MarketplaceID: "polarisagi/polaris-official",
+				DocumentKey:   tmeetKey,
+				Source: DocSource{
+					RepoURL:  "https://github.com/polarisagi/polaris-official",
+					Revision: "3dc809ae8a3fa41b603e3f77818c17800763e2ae",
+					Path:     "mcp/tmeet/README.md",
+					Kind:     "readme",
+					SHA256:   tmeetHashEn,
+				},
+				Locales: map[string]DocLocale{
+					"zh-CN": {
+						Path:             "zh-CN/polarisagi/polaris-official/" + tmeetKey + "/README_zh.md",
+						SHA256:           tmeetHashZh,
+						Origin:           "human",
+						Review:           "reviewed",
+						SourceSHA256:     tmeetHashEn,
+						GeneratorVersion: "1.0.0",
+					},
+				},
+			},
+		},
+	}
+	tmeetRows, err := SanitizeDocIndex(tmeetIdx)
+	if err != nil {
+		t.Fatalf("expected origin='human' (e.g. tmeet) to pass, got error: %v", err)
+	}
+	if len(tmeetRows) != 1 || tmeetRows[0].ZhOrigin != "human" {
+		t.Fatalf("unexpected tmeet rows: %+v", tmeetRows)
 	}
 }
 

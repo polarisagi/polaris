@@ -150,7 +150,7 @@ func populateZhLocale(catID, expectedSourceSHA string, zhLocale DocLocale, row *
 		return apperr.New(apperr.CodeInvalidInput, "marketplace: zh-CN source_sha256 mismatch or invalid for "+catID)
 	}
 	origin := strings.TrimSpace(zhLocale.Origin)
-	if origin != "upstream" && origin != "machine" && origin != "community" {
+	if origin != "upstream" && origin != "human" && origin != "machine" && origin != "community" {
 		return apperr.New(apperr.CodeInvalidInput, "marketplace: zh-CN invalid origin for "+catID)
 	}
 	review := strings.TrimSpace(zhLocale.Review)

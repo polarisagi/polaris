@@ -11,6 +11,7 @@ Alpine.store('plugins', {
   syncing: false,
   filter: 'plugin',   // 'plugin' | 'mcp'（UI 名「连接器」）| 'skill' | 'marketplace'
   section: 'expert',  // 'expert' | 'team' | 'plugin' | 'skill' | 'mcp' | 'marketplace'
+  connectorScope: 'curated', // 'curated' (官方精选) | 'registry' (外部 MCP Registry)
   search: '',
   installing: {},  // catalogID → true
   uninstalling: {},
@@ -327,11 +328,32 @@ Alpine.store('plugins', {
   setSection(sec) {
     this.section = sec
     if (sec === 'expert' || sec === 'team') {
+      this.filter = 'plugin'
       Alpine.store('experts')?.load()
+      Alpine.store('experts')?.loadCatalog?.()
     } else {
+      if (sec === 'mcp') {
+        this.connectorScope = 'curated'
+      }
       this.setFilter(sec)
       this.load()
     }
+  },
+
+  setConnectorScope(scope) {
+    this.connectorScope = scope
+    this.resetVisible()
+    this.load()
+  },
+
+  notifyExtensionsChanged() {
+    Alpine.store('experts')?.load(true)
+    Alpine.store('experts')?.loadCatalog?.(true)
+  },
+
+  async installCatalogId(catalogId) {
+    const entry = this.catalog.find(e => e.id === catalogId) || { id: catalogId, name: catalogId.split('/').pop() }
+    await this.doInstall(entry, {})
   },
 
   openPluginTab() {
@@ -339,20 +361,84 @@ Alpine.store('plugins', {
     Alpine.store('nav')?.navigate('plugins', { section: 'plugin' })
   },
 
+  get hasAnyFacetCounts() {
+    if (!this.taxonomy?.values) return false
+    return this.facetKeys.some(k => this.facetCounts(k).length > 0 || this.facets[k])
+  },
+
+  get resultsCountText() {
+    const count = this.filtered.length
+    const i18n = Alpine.store('i18n')
+    if (this.section === 'expert') {
+      return (i18n?.t('experts_packages_count') || '{0} 个专家包').replace('{0}', count)
+    }
+    if (this.section === 'team') {
+      return (i18n?.t('teams_packages_count') || '{0} 个专家团包').replace('{0}', count)
+    }
+    return (i18n?.t('plugins_results_count') || '{0} 个条目').replace('{0}', count)
+  },
+
   // baseFiltered 类型 + 搜索 + 状态（不含分类），分类计数基于它。
   get baseFiltered() {
     let list = this.catalog
-    if (this.filter !== 'all') list = list.filter(e => (e.type || 'mcp') === this.filter)
+    if (this.filter !== 'all') {
+      list = list.filter(e => {
+        if (this.filter === 'expert') {
+          return (e.browse_kinds || []).includes('expert')
+        }
+        if (this.filter === 'team') {
+          return (e.browse_kinds || []).includes('team')
+        }
+        if (this.filter === 'mcp') {
+          return (e.browse_kinds || []).includes('connector') || (e.type || 'mcp') === 'mcp'
+        }
+        if (this.filter === 'skill') {
+          return (e.browse_kinds || []).includes('skill') || e.type === 'skill'
+        }
+        if (this.filter === 'plugin') {
+          return (e.browse_kinds || []).includes('plugin') || (!e.browse_kinds?.length && e.type === 'plugin')
+        }
+        return (e.type || 'mcp') === this.filter
+      })
+    }
     if (this.search.trim()) {
-      const q = this.search.toLowerCase()
-      list = list.filter(e =>
-        (e.name || '').toLowerCase().includes(q) ||
-        (e.description || '').toLowerCase().includes(q) ||
-        (e.publisher || '').toLowerCase().includes(q) ||
-        (e.name_zh || '').toLowerCase().includes(q) ||
-        (e.summary_zh || '').toLowerCase().includes(q) ||
-        (e.tags || []).some(t => t.toLowerCase().includes(q))
-      )
+      const tokens = this.search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+      list = list.filter(e => {
+        const fields = [
+          e.id,
+          e.name,
+          e.display_name,
+          e.description,
+          e.short_description,
+          e.publisher,
+          e.name_zh,
+          e.summary_zh,
+          ...(e.tags || []),
+          ...(e.topics || []),
+          ...(e.departments || []),
+          ...(e.industries || []),
+          ...(e.life || []),
+          ...((e.topics || []).map(id => this.taxonomy?.values?.topic?.[id]?.zh || '')),
+          ...((e.topics || []).map(id => this.taxonomy?.values?.topic?.[id]?.en || '')),
+          ...((e.departments || []).map(id => this.taxonomy?.values?.department?.[id]?.zh || '')),
+          ...((e.departments || []).map(id => this.taxonomy?.values?.department?.[id]?.en || '')),
+          ...((e.industries || []).map(id => this.taxonomy?.values?.industry?.[id]?.zh || '')),
+          ...((e.industries || []).map(id => this.taxonomy?.values?.industry?.[id]?.en || '')),
+          ...((e.life || []).map(id => this.taxonomy?.values?.life?.[id]?.zh || '')),
+          ...((e.life || []).map(id => this.taxonomy?.values?.life?.[id]?.en || '')),
+        ]
+        for (const exp of (e.expert_previews || [])) {
+          fields.push(exp.id, exp.entryAgent, exp.displayName?.zh, exp.displayName?.en, exp.description?.zh, exp.description?.en)
+          if (exp.members) fields.push(...exp.members)
+          if (exp.quickPrompts) {
+            for (const qp of exp.quickPrompts) {
+              fields.push(qp.zh, qp.en)
+            }
+          }
+        }
+        const lowerFields = fields.filter(Boolean).map(v => String(v).toLowerCase())
+        return tokens.every(token => lowerFields.some(f => f.includes(token)))
+      })
     }
     if (this.status) list = list.filter(e => this.matchStatus(e))
 
@@ -397,8 +483,27 @@ Alpine.store('plugins', {
   async load() {
     this.loading = true
     try {
+      let catalogUrl = '/v1/plugins/catalog'
+      const params = new URLSearchParams()
+      if (this.section === 'expert') {
+        params.set('view', 'expert')
+        params.set('scope', 'curated')
+      } else if (this.section === 'team') {
+        params.set('view', 'team')
+        params.set('scope', 'curated')
+      } else if (this.section === 'mcp') {
+        params.set('view', 'connector')
+        params.set('scope', this.connectorScope || 'curated')
+      } else if (this.section === 'skill') {
+        params.set('view', 'skill')
+      } else if (this.section === 'plugin') {
+        params.set('view', 'plugin')
+      }
+      const qs = params.toString()
+      if (qs) catalogUrl += '?' + qs
+
       const [catRes, mpRes, msRes] = await Promise.all([
-        fetch('/v1/plugins/catalog', { headers: authHeaders() }),
+        fetch(catalogUrl, { headers: authHeaders() }),
         fetch('/v1/plugins/marketplaces', { headers: authHeaders() }),
         fetch('/v1/mcp-servers', { headers: authHeaders() }),
       ])
@@ -443,6 +548,7 @@ Alpine.store('plugins', {
     } catch { /* 静默：installedIndex 为空时 onDetail 自然回落到目录条目详情 */ }
     this.loading = false
     this.loadSetupHints() // 不阻塞列表渲染：依赖状态是附加提示
+    this.notifyExtensionsChanged()
   },
 
   // ── 插件快捷提示 / 设置向导 ───────────────────────────────────────────
@@ -1563,14 +1669,35 @@ Alpine.store('plugins', {
   },
 
   typeLabel(type) {
-    const key = { mcp: 'plugins_tab_mcp', skill: 'plugins_tab_skill', plugin: 'plugins_tab_plugin', marketplace: 'plugins_tab_marketplace' }[type]
+    const key = {
+      expert: 'plugins_tab_expert',
+      team: 'plugins_tab_team',
+      mcp: 'plugins_tab_mcp',
+      skill: 'plugins_tab_skill',
+      plugin: 'plugins_tab_plugin',
+      marketplace: 'plugins_tab_marketplace',
+    }[type]
     return key ? Alpine.store('i18n').t(key) : (type || Alpine.store('i18n').t('plugins_tab_plugin'))
   },
   typeColor(type) {
-    return { mcp: '#3b82f6', skill: '#8b5cf6', plugin: '#f59e0b', marketplace: '#ec4899' }[type] || '#3b82f6'
+    return {
+      expert: '#10b981',
+      team: '#6366f1',
+      mcp: '#3b82f6',
+      skill: '#8b5cf6',
+      plugin: '#f59e0b',
+      marketplace: '#ec4899',
+    }[type] || '#3b82f6'
   },
   typeIcon(type) {
-    return { mcp: '🔌', skill: '⚡', plugin: '📦', marketplace: '🛒' }[type] || '📦'
+    return {
+      expert: '👤',
+      team: '👥',
+      mcp: '🔌',
+      skill: '⚡',
+      plugin: '📦',
+      marketplace: '🛒',
+    }[type] || '📦'
   },
 
   trustLabel(tier) {

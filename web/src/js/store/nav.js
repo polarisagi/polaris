@@ -21,8 +21,6 @@ Alpine.store('nav', {
         plugins?.setSection(options.section)
       } else if (!options.preserveSection) {
         plugins?.setSection('expert')
-      } else if (plugins?.section === 'expert' || plugins?.section === 'team') {
-        Alpine.store('experts')?.load()
       } else {
         plugins?.load()
       }

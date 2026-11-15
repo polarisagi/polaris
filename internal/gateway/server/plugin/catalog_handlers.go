@@ -26,12 +26,20 @@ import (
 // 排序规则：已安装优先 → 精选权重 → 官方市场优先（SortOrder == 0）→ 名字字母序。
 // 条目叠加目录覆盖层（中文、四维分类、精选，ADR-0123），响应附带分类词表 taxonomy。
 // 已安装的条目只出现一次（installed=true），不在未安装区重复展示。
+// 支持 view（connector/plugin/skill/expert/team）与 scope（curated/registry/all）服务端过滤。
 // GET /v1/plugins/catalog
 func (h *PluginHandler) HandleListPluginCatalog(w http.ResponseWriter, r *http.Request) {
+	view := r.URL.Query().Get("view")
+	scope := r.URL.Query().Get("scope")
+	if view == "connector" && scope == "" {
+		scope = "curated"
+	}
+	filter := CatalogFilter{View: view, Scope: scope}
+
 	installed := h.GetInstalledCatalogIDs(r.Context())
 	result := make([]protocol.RegistryEntry, 0)
-	result = h.AppendCustomCatalogs(r.Context(), result, installed)
-	result = h.AppendCachedCatalogs(r.Context(), result, installed)
+	result = h.AppendCustomCatalogs(r.Context(), result, installed, filter)
+	result = h.AppendCachedCatalogs(r.Context(), result, installed, filter)
 
 	// 去重：同一 ID 只保留第一次出现的条目（已安装版本优先）
 	seen := make(map[string]bool)

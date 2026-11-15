@@ -48,6 +48,9 @@ func (s *CatalogSync) Sync(ctx context.Context, mp protocol.Marketplace, localOn
 	rows := make([]types.ExtCatalogRow, 0, len(entries))
 	for i := range entries {
 		e := &entries[i]
+		if e.MarketplaceID == "" {
+			e.MarketplaceID = mp.ID
+		}
 		e.Publisher = firstNonEmpty(e.Publisher, mp.Publisher)
 		e.TrustTier = mp.TrustTier
 		payload, err := json.Marshal(e)
@@ -114,6 +117,8 @@ func (s *CatalogSync) mcpEntries(ctx context.Context, mp protocol.Marketplace, l
 	entries, err := s.registry.ListRegistry(ctx, mp.RepoURL)
 	for i := range entries {
 		entries[i].ID = mp.ID + "/" + entries[i].Name
+		entries[i].MarketplaceID = mp.ID
+		entries[i].BrowseKinds = []string{"connector"}
 	}
 	return entries, err
 }
@@ -215,6 +220,114 @@ func (s *CatalogSync) fetchMarketplaceJSON(ctx context.Context, u, dir string, l
 	return os.Rename(tmp, dest) //nolint:wrapcheck
 }
 
+// safePackagePath 验证并返回包目录的绝对路径与清洗后的相对路径，确保不逃逸。
+func safePackagePath(root, subPath string) (string, string, bool) {
+	if subPath == "" {
+		return "", "", false
+	}
+	cleanRel := filepath.Clean(subPath)
+	if filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, "..") {
+		return "", "", false
+	}
+
+	pkgDir := filepath.Join(root, cleanRel)
+	rel, err := filepath.Rel(root, pkgDir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", "", false
+	}
+
+	evalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		evalRoot = root
+	}
+	evalPkgDir, err := filepath.EvalSymlinks(pkgDir)
+	if err != nil {
+		evalPkgDir = pkgDir
+	}
+	evalRel, err := filepath.Rel(evalRoot, evalPkgDir)
+	if err != nil || strings.HasPrefix(evalRel, "..") {
+		return "", "", false
+	}
+	return pkgDir, cleanRel, true
+}
+
+func fallbackBrowseKind(cleanRel string) []string {
+	if strings.HasPrefix(cleanRel, "mcp/") || cleanRel == "mcp" {
+		return []string{"connector"}
+	}
+	if strings.HasPrefix(cleanRel, "experts/") {
+		return []string{"expert"}
+	}
+	if strings.HasPrefix(cleanRel, "teams/") {
+		return []string{"team"}
+	}
+	return []string{"plugin"}
+}
+
+func resolveBrowseKinds(cleanRel string, p *pluginspec.Plugin, expertKinds []string) []string {
+	var browseKinds []string
+	browseKinds = append(browseKinds, expertKinds...)
+
+	isMCPDir := strings.HasPrefix(cleanRel, "mcp/") || cleanRel == "mcp"
+	if isMCPDir || (len(p.MCPServers) > 0 && len(p.Experts) == 0 && len(p.Skills) == 0 && len(p.Channels) == 0) {
+		browseKinds = append(browseKinds, "connector")
+	}
+	if len(p.Skills) > 0 {
+		browseKinds = append(browseKinds, "skill")
+	}
+	if strings.HasPrefix(cleanRel, "plugins/") || len(browseKinds) == 0 {
+		browseKinds = append(browseKinds, "plugin")
+	}
+
+	seen := make(map[string]bool, len(browseKinds))
+	unique := make([]string, 0, len(browseKinds))
+	for _, k := range browseKinds {
+		if !seen[k] {
+			seen[k] = true
+			unique = append(unique, k)
+		}
+	}
+	return unique
+}
+
+// extractPackagePreview 仅从同源且安全的本地目录解析白名单展示字段，不注册运行时。
+func extractPackagePreview(root string, e pluginspec.MarketplaceEntry) ([]string, []protocol.ExpertPreview) {
+	pkgDir, cleanRel, ok := safePackagePath(root, e.Source.Path)
+	if !ok {
+		return []string{"plugin"}, nil
+	}
+
+	// 尝试通过 pluginspec.Load 归一化解析包清单
+	p, err := pluginspec.Load(pkgDir, pluginspec.LoadOptions{Entry: &e, FallbackName: e.Name})
+	if err != nil {
+		slog.Warn("marketplace: failed to parse package preview", "package", e.Name, "err", err)
+		return fallbackBrowseKind(cleanRel), nil
+	}
+
+	var previews []protocol.ExpertPreview
+	var expertKinds []string
+	for _, exp := range p.Experts {
+		previews = append(previews, protocol.ExpertPreview{
+			ID:           exp.ID,
+			Type:         exp.Type,
+			EntryAgent:   exp.EntryAgent,
+			DisplayName:  exp.DisplayName,
+			Description:  exp.Description,
+			QuickPrompts: exp.QuickPrompts,
+			Members:      exp.Members,
+			Greeting:     exp.Greeting,
+		})
+		switch exp.Type {
+		case "team":
+			expertKinds = append(expertKinds, "team")
+		case "agent":
+			expertKinds = append(expertKinds, "expert")
+		}
+	}
+
+	return resolveBrowseKinds(cleanRel, p, expertKinds), previews
+}
+
 // pluginEntries 市场清单 → 目录条目。NOT_AVAILABLE（Codex）不列出；直链市场无法解析相对路径来源
 // （只有 marketplace.json 本身，Claude 规则），此类条目跳过；保留名市场整体拒绝。
 func pluginEntries(mp protocol.Marketplace, root string, fromURL bool) ([]protocol.RegistryEntry, error) {
@@ -237,9 +350,29 @@ func pluginEntries(mp protocol.Marketplace, root string, fromURL bool) ([]protoc
 		if err != nil {
 			return nil, apperr.Wrap(apperr.CodeInternal, "CatalogSync: marshal entry", err)
 		}
-		out = append(out, protocol.RegistryEntry{ID: mp.ID + "/" + e.Name, Type: "plugin", Name: e.Name,
-			DisplayName: e.DisplayName, Description: e.Description, Version: e.Version, Tags: append(e.Tags, e.Keywords...),
-			Homepage: e.Homepage, MarketplaceName: m.Name, Entry: raw, AllowCrossDeps: m.AllowCrossMarketplaceDeps})
+		var browseKinds []string
+		var expertPreviews []protocol.ExpertPreview
+		if !fromURL && (e.Source.Type == pluginspec.SourceGitSubdir || e.Source.Type == pluginspec.SourceRelative) {
+			browseKinds, expertPreviews = extractPackagePreview(root, e)
+		} else {
+			browseKinds = []string{"plugin"}
+		}
+		out = append(out, protocol.RegistryEntry{
+			ID:              mp.ID + "/" + e.Name,
+			MarketplaceID:   mp.ID,
+			Type:            "plugin",
+			Name:            e.Name,
+			DisplayName:     e.DisplayName,
+			Description:     e.Description,
+			Version:         e.Version,
+			Tags:            append(e.Tags, e.Keywords...),
+			Homepage:        e.Homepage,
+			MarketplaceName: m.Name,
+			Entry:           raw,
+			AllowCrossDeps:  m.AllowCrossMarketplaceDeps,
+			BrowseKinds:     browseKinds,
+			ExpertPreviews:  expertPreviews,
+		})
 	}
 	return out, nil
 }
@@ -263,8 +396,15 @@ func skillEntries(mp protocol.Marketplace, root string) []protocol.RegistryEntry
 			return nil
 		}
 		rel, _ := filepath.Rel(root, dir)
-		out = append(out, protocol.RegistryEntry{ID: mp.ID + "/" + filepath.ToSlash(rel), Type: "skill", Name: sk.Name,
-			Description: sk.Description, SourceDir: dir})
+		out = append(out, protocol.RegistryEntry{
+			ID:            mp.ID + "/" + filepath.ToSlash(rel),
+			MarketplaceID: mp.ID,
+			Type:          "skill",
+			BrowseKinds:   []string{"skill"},
+			Name:          sk.Name,
+			Description:   sk.Description,
+			SourceDir:     dir,
+		})
 		return nil
 	})
 	if walkErr != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/polarisagi/polaris/internal/protocol"
 )
@@ -40,9 +41,78 @@ func (h *PluginHandler) GetInstalledCatalogIDs(ctx context.Context) map[string]i
 	return installed
 }
 
+// CatalogFilter 目录过滤条件（按浏览类别和来源范围隔离）。
+type CatalogFilter struct {
+	View  string // "connector", "plugin", "skill", "expert", "team", ""
+	Scope string // "curated", "registry", "all", ""
+}
+
+// matchScopeFilter 判断目录条目是否符合来源范围过滤。
+func matchScopeFilter(entry protocol.RegistryEntry, scope string) bool {
+	if scope == "registry" && entry.MarketplaceID != "mcp-registry" {
+		return false
+	}
+	if scope == "curated" && entry.MarketplaceID == "mcp-registry" {
+		return false
+	}
+	return true
+}
+
+// matchViewFilter 判断目录条目是否符合视图类别过滤。
+func matchViewFilter(entry protocol.RegistryEntry, view string) bool {
+	switch view {
+	case "connector":
+		return slices.Contains(entry.BrowseKinds, "connector") || entry.Type == "mcp"
+	case "plugin":
+		return slices.Contains(entry.BrowseKinds, "plugin") || (len(entry.BrowseKinds) == 0 && entry.Type == "plugin")
+	case "skill":
+		return slices.Contains(entry.BrowseKinds, "skill") || entry.Type == "skill"
+	case "expert":
+		return slices.Contains(entry.BrowseKinds, "expert")
+	case "team":
+		return slices.Contains(entry.BrowseKinds, "team")
+	default:
+		return true
+	}
+}
+
+// matchCatalogFilter 判断目录条目是否匹配指定的视图与来源范围。
+func matchCatalogFilter(entry protocol.RegistryEntry, filter CatalogFilter) bool {
+	return matchScopeFilter(entry, filter.Scope) && matchViewFilter(entry, filter.View)
+}
+
+func matchCustomView(extType, view string) bool {
+	switch view {
+	case "connector":
+		return extType == "mcp"
+	case "plugin":
+		return extType == "plugin"
+	case "skill":
+		return extType == "skill"
+	default:
+		return true
+	}
+}
+
+func parseCustomEntryConfig(configJSON string, e *protocol.RegistryEntry) {
+	var cfg map[string]any
+	if json.Unmarshal([]byte(configJSON), &cfg) == nil {
+		if v, ok := cfg["url"].(string); ok {
+			e.URL = v
+		}
+		if v, ok := cfg["command"].(string); ok {
+			e.Command = v
+		}
+	}
+}
+
 // AppendCustomCatalogs 追加用户自建扩展（origin=user）到目录列表。
 // 全走 extension_instances，不再散查 skills/plugins/apps 三表。
-func (h *PluginHandler) AppendCustomCatalogs(ctx context.Context, result []protocol.RegistryEntry, _ map[string]installedInstance) []protocol.RegistryEntry {
+func (h *PluginHandler) AppendCustomCatalogs(ctx context.Context, result []protocol.RegistryEntry, _ map[string]installedInstance, filter CatalogFilter) []protocol.RegistryEntry {
+	if filter.Scope == "registry" || filter.View == "expert" || filter.View == "team" {
+		return result
+	}
+
 	rows, err := h.DB.QueryContext(ctx,
 		`SELECT id, ext_type, name, publisher, trust_tier, config
 		 FROM extension_instances
@@ -58,17 +128,22 @@ func (h *PluginHandler) AppendCustomCatalogs(ctx context.Context, result []proto
 		if err := rows.Scan(&e.ID, &e.Type, &e.Name, &e.Publisher, &e.TrustTier, &configJSON); err != nil {
 			continue
 		}
-		e.Installed = true
-		// 从 config JSON 提取 URL（app）/ command（mcp）等展示字段，容错忽略
-		var cfg map[string]any
-		if json.Unmarshal([]byte(configJSON), &cfg) == nil {
-			if v, ok := cfg["url"].(string); ok {
-				e.URL = v
-			}
-			if v, ok := cfg["command"].(string); ok {
-				e.Command = v
-			}
+		if !matchCustomView(e.Type, filter.View) {
+			continue
 		}
+
+		e.Installed = true
+		e.MarketplaceID = "user"
+		switch e.Type {
+		case "mcp":
+			e.BrowseKinds = []string{"connector"}
+		case "skill":
+			e.BrowseKinds = []string{"skill"}
+		default:
+			e.BrowseKinds = []string{"plugin"}
+		}
+
+		parseCustomEntryConfig(configJSON, &e)
 		e.MarketplaceSortOrder = 1000 // 用户自定义的扩展放到同类状态的最后
 		result = append(result, e)
 	}
@@ -78,10 +153,93 @@ func (h *PluginHandler) AppendCustomCatalogs(ctx context.Context, result []proto
 	return result
 }
 
-// AppendCachedCatalogs 追加市场同步缓存条目，叠加安装状态。
-func (h *PluginHandler) AppendCachedCatalogs(ctx context.Context, result []protocol.RegistryEntry, installed map[string]installedInstance) []protocol.RegistryEntry {
+// getDisabledMarketplaceIDs 查询所有显式停用的市场 ID。
+func (h *PluginHandler) getDisabledMarketplaceIDs(ctx context.Context) map[string]bool {
+	disabled := make(map[string]bool)
+	rows, err := h.DB.QueryContext(ctx, `SELECT id FROM plugin_marketplaces WHERE enabled = 0`)
+	if err != nil {
+		return disabled
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil && id != "" {
+			disabled[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.WarnContext(ctx, "plugin catalog: list disabled marketplaces incomplete", "err", err)
+	}
+	return disabled
+}
+
+func inferBrowseKinds(entry protocol.RegistryEntry, mpID string) []string {
+	if len(entry.BrowseKinds) > 0 {
+		return entry.BrowseKinds
+	}
+	if mpID == "mcp-registry" || entry.Type == "mcp" {
+		return []string{"connector"}
+	}
+	if entry.Type == "skill" {
+		return []string{"skill"}
+	}
+	if mpID == "polarisagi/polaris-official" {
+		if strings.Contains(entry.ID, "polaris-mcp-") {
+			return []string{"connector"}
+		}
+		if strings.Contains(entry.ID, "-team") {
+			return []string{"team"}
+		}
+		if strings.Contains(entry.ID, "-experts-") || strings.Contains(entry.ID, "-agency-") {
+			return []string{"expert"}
+		}
+	}
+	return []string{"plugin"}
+}
+
+func resolveInstalledMatches(entry protocol.RegistryEntry, installed map[string]installedInstance) []installedInstance {
+	matches := make([]installedInstance, 0, 1+len(entry.LegacyCatalogIDs))
+	if current, found := installed[entry.ID]; found {
+		matches = append(matches, current)
+	}
+	for _, legacyID := range entry.LegacyCatalogIDs {
+		if legacy, found := installed[legacyID]; found {
+			matches = append(matches, legacy)
+		}
+	}
+	return matches
+}
+
+func applyInstalledMetadata(entry *protocol.RegistryEntry, matches []installedInstance) {
+	if len(matches) == 0 {
+		entry.Installed = false
+		return
+	}
+	inst := matches[0]
+	for _, candidate := range matches {
+		if slices.Contains(entry.LegacyCatalogIDs, candidate.CatalogID) {
+			inst = candidate
+			break
+		}
+	}
+	entry.Installed = true
+	entry.InstanceID = inst.ID
+	entry.InstalledVersion = inst.Version
+	entry.UpdateAvailable = entry.Version != "" && inst.Version != entry.Version
+	entry.SourceConflict = len(matches) > 1
+	if entry.SourceConflict {
+		for _, candidate := range matches {
+			entry.ConflictInstanceIDs = append(entry.ConflictInstanceIDs, candidate.ID)
+		}
+	}
+}
+
+// AppendCachedCatalogs 追加市场同步缓存条目，叠加安装状态，并按视图与来源范围过滤。
+func (h *PluginHandler) AppendCachedCatalogs(ctx context.Context, result []protocol.RegistryEntry, installed map[string]installedInstance, filter CatalogFilter) []protocol.RegistryEntry {
+	disabledMPs := h.getDisabledMarketplaceIDs(ctx)
+
 	rows, err := h.DB.QueryContext(ctx, `
-		SELECT c.payload, COALESCE(m.sort_order, 999) 
+		SELECT c.marketplace_id, c.payload, COALESCE(m.sort_order, 999)
 		FROM extension_catalog c 
 		LEFT JOIN plugin_marketplaces m ON c.marketplace_id = m.id`)
 	if err != nil {
@@ -90,47 +248,34 @@ func (h *PluginHandler) AppendCachedCatalogs(ctx context.Context, result []proto
 	defer rows.Close()
 
 	for rows.Next() {
+		var mpID string
 		var payload string
 		var sortOrder int
-		if err := rows.Scan(&payload, &sortOrder); err != nil {
+		if err := rows.Scan(&mpID, &payload, &sortOrder); err != nil {
 			continue
 		}
 		var entry protocol.RegistryEntry
 		if err := json.Unmarshal([]byte(payload), &entry); err != nil {
 			continue
 		}
-		matches := make([]installedInstance, 0, 1+len(entry.LegacyCatalogIDs))
-		if current, found := installed[entry.ID]; found {
-			matches = append(matches, current)
+		entry.MarketplaceID = mpID
+
+		matches := resolveInstalledMatches(entry, installed)
+		isInstalled := len(matches) > 0
+
+		// 已禁用市场的未安装条目不得继续混入默认发现页；已安装扩展仍可管理
+		if !isInstalled && disabledMPs[mpID] {
+			continue
 		}
-		for _, legacyID := range entry.LegacyCatalogIDs {
-			if legacy, found := installed[legacyID]; found {
-				matches = append(matches, legacy)
-			}
+
+		entry.BrowseKinds = inferBrowseKinds(entry, mpID)
+
+		// 按视图与来源范围过滤
+		if !matchCatalogFilter(entry, filter) {
+			continue
 		}
-		if len(matches) > 0 {
-			// 优先保留旧包装实例的显示身份，方便它走原地升级迁移并保留技能命名空间。
-			inst := matches[0]
-			for _, candidate := range matches {
-				if slices.Contains(entry.LegacyCatalogIDs, candidate.CatalogID) {
-					inst = candidate
-					break
-				}
-			}
-			entry.Installed = true
-			entry.InstanceID = inst.ID
-			entry.InstalledVersion = inst.Version
-			// 已装版本未知（历史安装）也提示升级：原地升级会回写版本，之后即恢复正常比较。
-			entry.UpdateAvailable = entry.Version != "" && inst.Version != entry.Version
-			entry.SourceConflict = len(matches) > 1
-			if entry.SourceConflict {
-				for _, candidate := range matches {
-					entry.ConflictInstanceIDs = append(entry.ConflictInstanceIDs, candidate.ID)
-				}
-			}
-		} else {
-			entry.Installed = false
-		}
+
+		applyInstalledMetadata(&entry, matches)
 		entry.MarketplaceSortOrder = sortOrder
 		result = append(result, entry)
 	}

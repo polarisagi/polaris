@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-
 	"log/slog"
 	"net/http"
 
@@ -37,37 +36,68 @@ func (h *PluginHandler) indexCatalogRows(rows []types.ExtCatalogRow) {
 
 // SyncAllMarketplaces 后台静默同步所有可用市场并更新缓存
 func (h *PluginHandler) SyncAllMarketplaces(ctx context.Context, localOnly bool) (int, error) {
-	var mps []protocol.Marketplace
-	rows, err := h.DB.QueryContext(ctx, "SELECT id, name, type, publisher, repo_url, description, is_builtin, trust_tier, enabled, created_at FROM plugin_marketplaces WHERE enabled=1")
+	return h.SyncMarketplaces(ctx, localOnly, "")
+}
+
+func loadActiveMarketplaces(ctx context.Context, db protocol.SQLQuerier) ([]protocol.Marketplace, error) {
+	rows, err := db.QueryContext(ctx, "SELECT id, name, type, publisher, repo_url, description, is_builtin, trust_tier, enabled, created_at FROM plugin_marketplaces WHERE enabled=1")
 	if err != nil {
-		return 0, apperr.Wrap(apperr.CodeInternal, "Server.SyncAllMarketplaces", err)
+		return nil, apperr.Wrap(apperr.CodeInternal, "loadActiveMarketplaces", err)
 	}
+	defer rows.Close()
+
+	var mps []protocol.Marketplace
 	for rows.Next() {
 		var m protocol.Marketplace
 		if err := rows.Scan(&m.ID, &m.Name, &m.Type, &m.Publisher, &m.RepoURL, &m.Description, &m.IsBuiltin, &m.TrustTier, &m.Enabled, &m.CreatedAt); err == nil {
 			mps = append(mps, m)
 		}
 	}
-	iterErr := rows.Err()
-	rows.Close()
-	if iterErr != nil {
-		return 0, apperr.Wrap(apperr.CodeInternal, "Server.SyncAllMarketplaces: rows", iterErr)
+	if iterErr := rows.Err(); iterErr != nil {
+		return nil, apperr.Wrap(apperr.CodeInternal, "loadActiveMarketplaces: rows", iterErr)
+	}
+	return mps, nil
+}
+
+func filterMarketplacesByScope(mps []protocol.Marketplace, scope string) []protocol.Marketplace {
+	targetMps := make([]protocol.Marketplace, 0, len(mps))
+	for _, mp := range mps {
+		if scope == "curated" && mp.ID == "mcp-registry" {
+			continue
+		}
+		if scope == "registry" && mp.ID != "mcp-registry" {
+			continue
+		}
+		targetMps = append(targetMps, mp)
+	}
+	return targetMps
+}
+
+// SyncMarketplaces 同步指定范围或全部活跃市场并更新缓存。
+// scope 支持 "curated"（官方/精选）、"registry"（外部 MCP Registry）或 ""（全量）。
+// 关键约束：DeleteOrphanCatalogEntries 必须始终接收全量启用市场，不能用本次同步的 scope 误删其他活跃市场缓存。
+func (h *PluginHandler) SyncMarketplaces(ctx context.Context, localOnly bool, scope string) (int, error) {
+	mps, err := loadActiveMarketplaces(ctx, h.DB)
+	if err != nil {
+		return 0, err
 	}
 
-	// 首先清理已经从活跃列表中移除的孤儿市场缓存
-	activeIDs := make([]any, 0, len(mps))
+	// 始终使用全量活跃市场列表清理孤儿市场缓存，防止按 scope 同步时误删其他市场
+	allActiveIDs := make([]any, 0, len(mps))
 	for _, mp := range mps {
-		activeIDs = append(activeIDs, mp.ID)
+		allActiveIDs = append(allActiveIDs, mp.ID)
 	}
-	if err := h.ExtRepo.DeleteOrphanCatalogEntries(ctx, activeIDs); err != nil {
+	if err := h.ExtRepo.DeleteOrphanCatalogEntries(ctx, allActiveIDs); err != nil {
 		slog.Warn("plugin_sync: delete orphan catalog entries failed", "err", err)
 	}
 
 	if h.CatalogSync == nil {
-		return 0, apperr.New(apperr.CodeInternal, "Server.SyncAllMarketplaces: catalog sync not configured")
+		return 0, apperr.New(apperr.CodeInternal, "Server.SyncMarketplaces: catalog sync not configured")
 	}
+
+	targetMps := filterMarketplacesByScope(mps, scope)
 	syncedCount := 0
-	for _, mp := range mps {
+	for _, mp := range targetMps {
 		rows, err := h.CatalogSync.Sync(ctx, mp, localOnly)
 		if err != nil {
 			// 单个市场失败不影响其余市场；原因留痕（HE-1）。
@@ -85,11 +115,12 @@ func (h *PluginHandler) SyncAllMarketplaces(ctx context.Context, localOnly bool)
 	return syncedCount, nil
 }
 
-// HandleSyncMarketplaces 手动触发全量市场同步的 HTTP handler。
+// HandleSyncMarketplaces 手动触发市场同步的 HTTP handler。
 func (h *PluginHandler) HandleSyncMarketplaces(w http.ResponseWriter, r *http.Request) {
 	localOnly := r.URL.Query().Get("local_only") == "true"
-	slog.Info("polaris-server: manual sync marketplaces triggered", "local_only", localOnly)
-	syncedCount, err := h.SyncAllMarketplaces(r.Context(), localOnly)
+	scope := r.URL.Query().Get("scope")
+	slog.Info("polaris-server: manual sync marketplaces triggered", "local_only", localOnly, "scope", scope)
+	syncedCount, err := h.SyncMarketplaces(r.Context(), localOnly, scope)
 	if err != nil {
 		slog.Error("polaris-server: manual sync marketplaces failed", "err", err)
 		httputil.RespondError(w, "", err, http.StatusInternalServerError)

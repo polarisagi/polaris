@@ -37,9 +37,9 @@
           <button x-show="$store.plugins.filter !== 'marketplace'" class="btn btn-sm btn-outline" :class="{ 'btn-active': $store.plugins.status === 'installed' }"
                   :aria-pressed="$store.plugins.status === 'installed'" @click="$store.plugins.setStatus($store.plugins.status === 'installed' ? '' : 'installed')">
             <span x-text="$store.i18n.t('plugins_installed')"></span>
-            <span class="badge badge-sm" :class="$store.plugins.catalog.some(e => e.installed && (e.type || 'mcp') === $store.plugins.filter) ? 'badge-success' : 'badge-ghost'" x-text="$store.plugins.catalog.filter(e => e.installed && (e.type || 'mcp') === $store.plugins.filter).length"></span>
+            <span class="badge badge-sm" :class="$store.plugins.catalog.some(e => e.installed) ? 'badge-success' : 'badge-ghost'" x-text="$store.plugins.catalog.filter(e => e.installed).length"></span>
           </button>
-          <button class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90 border-transparent" @click="$store.plugins.openCreateModal()" x-text="`+ ${$store.plugins.filter === 'marketplace' ? $store.i18n.t('plugins_btn_add_market') : $store.i18n.t('plugins_btn_create')}`"></button>
+          <button x-show="$store.plugins.filter !== 'expert' && $store.plugins.filter !== 'team'" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90 border-transparent" @click="$store.plugins.openCreateModal()" x-text="`+ ${$store.plugins.filter === 'marketplace' ? $store.i18n.t('plugins_btn_add_market') : $store.i18n.t('plugins_btn_create')}`"></button>
           <details class="dropdown dropdown-end shrink-0" @click.outside="$el.open = false" @click.capture="$event.target.closest('li') && ($el.open = false)">
             <summary class="btn btn-sm btn-ghost btn-square" :aria-label="$store.i18n.t('ui_manage')" :title="$store.i18n.t('ui_manage')">⋯</summary>
             <ul class="dropdown-content menu z-20 p-1 shadow-lg bg-base-100 rounded-box w-44 border border-base-300">
@@ -72,13 +72,13 @@
     <!-- Expert & Team Content Area -->
     <div x-show="!$store.plugins.isCatalogSection" class="relative min-h-[400px]">
       <!-- Loading State -->
-      <div x-show="$store.experts.loading" class="flex flex-col items-center justify-center py-20 text-base-content/60">
+      <div x-show="$store.experts.loading || $store.experts.catalogLoading" class="flex flex-col items-center justify-center py-20 text-base-content/60">
         <span class="loading loading-spinner loading-lg mb-4 text-primary"></span>
         <p x-text="$store.i18n.t('experts_loading')"></p>
       </div>
 
       <!-- Error State -->
-      <div x-show="!$store.experts.loading && $store.experts.error" class="alert alert-warning mb-4 py-3 text-sm flex justify-between items-center" x-cloak>
+      <div x-show="!$store.experts.loading && !$store.experts.catalogLoading && $store.experts.error" class="alert alert-warning mb-4 py-3 text-sm flex justify-between items-center" x-cloak>
         <div class="flex items-center gap-2">
           <span>⚠️</span>
           <span x-text="$store.experts.error"></span>
@@ -86,50 +86,141 @@
         <button type="button" class="btn btn-xs btn-outline" @click="$store.experts.load(true)" x-text="$store.i18n.t('ui_retry')"></button>
       </div>
 
-      <!-- Empty State: Not installed -->
-      <div x-show="!$store.experts.loading && !$store.experts.error && ($store.plugins.section === 'expert' ? !$store.experts.hasExperts : !$store.experts.hasTeams)"
-           class="flex flex-col items-center justify-center py-20 text-base-content/60 bg-base-200/50 rounded-box border border-dashed border-base-300 p-8 text-center" x-cloak>
-        <div class="text-4xl mb-4 opacity-50" x-text="$store.plugins.section === 'expert' ? '👤' : '👥'"></div>
-        <p class="text-base text-base-content/70 max-w-md" x-text="$store.plugins.section === 'expert' ? $store.i18n.t('experts_empty') : $store.i18n.t('experts_teams_empty')"></p>
-        <button type="button" class="btn btn-sm btn-primary mt-4" @click="$store.plugins.setSection('plugin')" x-text="$store.i18n.t('experts_browse_plugins')"></button>
+      <!-- Experts/Teams 4D Taxonomy Matrix & Count Header -->
+      <div x-show="!$store.experts.loading && !$store.experts.catalogLoading" class="mb-4 space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <template x-for="f in $store.experts.activeFacets($store.plugins.section)" :key="f.key">
+              <button type="button" class="inline-flex items-center gap-1 rounded-full bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50 text-xs font-semibold px-2.5 py-1 cursor-pointer hover:bg-blue-200/80 transition-colors" @click="$store.experts.setFacet($store.plugins.section, f.key, '')">
+                <span class="opacity-75" x-text="f.title + ':'"></span>
+                <span x-text="f.label"></span>
+                <span aria-hidden="true">×</span>
+              </button>
+            </template>
+            <button x-show="$store.experts.hasActiveFacet($store.plugins.section) || ($store.plugins.section === 'expert' ? $store.experts.expertQuery : $store.experts.teamQuery)" class="btn btn-ghost btn-xs shrink-0"
+                    @click="$store.experts.clearFilters($store.plugins.section)" x-text="$store.i18n.t('plugins_clear_filters')"></button>
+            <span class="text-xs text-base-content/60 ml-1" x-text="$store.experts.resultsCountText($store.plugins.section)"></span>
+          </div>
+        </div>
+
+        <!-- 4D Taxonomy Matrix -->
+        <div x-show="$store.experts.hasAnyFacetCounts($store.plugins.section)" class="rounded-xl bg-base-200/40 border border-base-300/70 px-3 py-2.5 space-y-1.5">
+          <template x-for="key in $store.experts.facetKeys" :key="key">
+            <div x-show="$store.experts.facetCounts($store.plugins.section, key).length > 0 || ($store.experts.facets[$store.plugins.section] && $store.experts.facets[$store.plugins.section][key])" class="flex items-start gap-2 min-w-0">
+              <span class="w-16 shrink-0 text-sm font-bold text-base-content/85 pt-1 select-none" x-text="$store.experts.facetTitle(key)"></span>
+              <div class="flex-1 min-w-0"
+                   :class="$store.experts.facetExpanded[$store.plugins.section]?.[key] ? 'flex flex-wrap gap-1.5' : ('flex items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' + ($store.experts.facetCounts($store.plugins.section, key).length > 10 ? ' pr-4 [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]' : ''))">
+                <button type="button" class="px-2.5 py-1 rounded-lg text-sm transition-colors cursor-pointer shrink-0"
+                        :class="!$store.experts.facets[$store.plugins.section]?.[key] ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'font-medium text-base-content/90 hover:bg-base-300/60 hover:text-base-content'"
+                        @click="$store.experts.setFacet($store.plugins.section, key, '')"
+                        x-text="$store.i18n.t('plugins_filter_all')"></button>
+                <template x-for="v in $store.experts.visibleFacetItems($store.plugins.section, key)" :key="key + ':' + v.id">
+                  <button type="button" class="px-2.5 py-1 rounded-lg text-sm transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1"
+                          :class="$store.experts.facets[$store.plugins.section]?.[key] === v.id ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'font-medium text-base-content/90 hover:bg-base-300/60 hover:text-base-content'"
+                          :aria-pressed="$store.experts.facets[$store.plugins.section]?.[key] === v.id"
+                          @click="$store.experts.setFacet($store.plugins.section, key, v.id)">
+                    <span x-text="v.label"></span>
+                    <span class="text-[11px] font-mono" :class="$store.experts.facets[$store.plugins.section]?.[key] === v.id ? 'text-blue-700/80 dark:text-blue-200/80' : 'text-base-content/60'" x-text="v.count"></span>
+                  </button>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
       </div>
 
       <!-- Empty State: No search results -->
-      <div x-show="!$store.experts.loading && !$store.experts.error && ($store.plugins.section === 'expert' ? ($store.experts.hasExperts && $store.experts.expertList.length === 0) : ($store.experts.hasTeams && $store.experts.teamList.length === 0))"
-           class="py-16 text-center text-sm text-base-content/50" x-cloak>
-        <p x-text="$store.i18n.t('experts_no_results')"></p>
+      <div x-show="!$store.experts.loading && !$store.experts.catalogLoading && $store.experts.packageList($store.plugins.section).length === 0"
+           class="flex flex-col items-center justify-center gap-3 py-12 mb-4 text-base-content/60 bg-base-200/50 rounded-box border border-dashed border-base-300" x-cloak>
+        <div class="text-4xl opacity-50" x-text="$store.plugins.section === 'expert' ? '👤' : '👥'"></div>
+        <p class="text-lg" x-text="$store.i18n.t('experts_no_results')"></p>
+        <button class="btn btn-outline btn-sm" @click="$store.experts.clearFilters($store.plugins.section)" x-text="$store.i18n.t('plugins_clear_filters')"></button>
       </div>
 
-      <!-- Experts/Teams Grid -->
-      <div x-show="!$store.experts.loading && !$store.experts.error" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <template x-for="expert in ($store.plugins.section === 'expert' ? $store.experts.expertList : $store.experts.teamList)" :key="expert.plugin_id + ':' + expert.id">
-          <article class="card border border-base-300 bg-base-200/70 shadow-sm transition-colors hover:border-primary/50 flex flex-col">
-            <div class="card-body gap-3 p-4 flex flex-col h-full">
-              <div class="flex items-start justify-between gap-2">
-                <span class="badge badge-outline" x-text="expert.type === 'team' ? $store.i18n.t('experts_team') : $store.i18n.t('experts_role')"></span>
-                <span class="max-w-[55%] truncate text-xs text-base-content/45" :title="expert.plugin_name" x-text="expert.plugin_name"></span>
+      <!-- Experts/Teams Package Grid (一包一卡) -->
+      <div x-show="!$store.experts.loading && !$store.experts.catalogLoading && $store.experts.packageList($store.plugins.section).length > 0"
+           class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3">
+        <template x-for="pkg in $store.experts.packageList($store.plugins.section)" :key="pkg.id">
+          <div class="card bg-base-100 border border-base-300 rounded-2xl hover:shadow-md hover:border-base-content/20 transition h-full flex flex-col">
+            <div class="card-body p-4 flex flex-col h-full gap-3">
+              <!-- Package Header -->
+              <div class="flex items-start gap-3">
+                <div class="relative w-11 h-11 rounded-xl bg-base-200 grid place-items-center text-2xl shrink-0">
+                  <span x-text="$store.plugins.section === 'expert' ? '👤' : '👥'"></span>
+                  <span x-show="pkg.installed" class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-success text-success-content text-[10px] leading-none grid place-items-center ring-2 ring-base-100"
+                        :title="$store.i18n.t('plugins_installed')" role="img">✓</span>
+                </div>
+                <div class="flex-1 min-w-0">
+                  <h3 class="font-semibold text-base truncate" :title="pkg.package_title_zh || pkg.package_title || pkg.package_name"
+                      x-text="pkg.package_title_zh || pkg.package_title || pkg.package_name"></h3>
+                  <p class="text-xs text-base-content/50 font-mono truncate" x-text="pkg.package_name"></p>
+                </div>
+                <!-- Package Action (Install / Status) -->
+                <div class="shrink-0" @click.stop>
+                  <template x-if="!pkg.installed">
+                    <button type="button" class="btn btn-sm btn-outline btn-primary"
+                            :disabled="!!$store.experts.installing[pkg.catalog_id]"
+                            @click="$store.experts.installPackage(pkg.catalog_id)">
+                      <span x-show="$store.experts.installing[pkg.catalog_id]" class="loading loading-spinner loading-xs"></span>
+                      <span x-show="!$store.experts.installing[pkg.catalog_id]" x-text="$store.i18n.t('experts_install')"></span>
+                    </button>
+                  </template>
+                  <template x-if="pkg.installed">
+                    <span class="badge badge-sm badge-success" x-text="$store.i18n.t('plugins_installed')"></span>
+                  </template>
+                </div>
               </div>
-              <div class="flex-1">
-                <h3 class="font-bold text-base-content text-base" x-text="$store.experts.text(expert.displayName)"></h3>
-                <p class="mt-1 text-sm text-base-content/60 line-clamp-3" :title="$store.experts.text(expert.description)" x-text="$store.experts.text(expert.description)"></p>
+
+              <!-- Roles inside package -->
+              <div class="space-y-2 border-t border-base-200/80 pt-2">
+                <div class="flex items-center justify-between text-xs text-base-content/60">
+                  <span class="font-medium" x-text="$store.plugins.section === 'team' ? $store.i18n.t('experts_team_members') : $store.i18n.t('experts_included_roles').replace('{0}', pkg.roles.length)"></span>
+                  <span x-show="!pkg.installed" class="badge badge-xs badge-ghost" x-text="$store.i18n.t('experts_install_to_use')"></span>
+                </div>
+                <div class="flex flex-col gap-2 max-h-56 overflow-y-auto pr-0.5">
+                  <template x-for="role in pkg.roles" :key="role.id || role.expert_id">
+                    <div class="rounded-lg bg-base-200/60 p-2.5 flex flex-col gap-1.5">
+                      <div class="flex items-center justify-between gap-1.5">
+                        <span class="text-xs font-semibold text-base-content truncate" :title="$store.experts.text(role.displayName)" x-text="$store.experts.text(role.displayName)"></span>
+                        <template x-if="pkg.installed">
+                          <button type="button" class="btn btn-xs btn-primary shrink-0"
+                                  :disabled="$store.experts.starting"
+                                  @click.stop="$store.experts.start(role)">
+                            <span x-text="$store.i18n.t('experts_start')"></span>
+                          </button>
+                        </template>
+                      </div>
+                      <p x-show="role.description" class="text-[11px] text-base-content/60 line-clamp-2" :title="$store.experts.text(role.description)" x-text="$store.experts.text(role.description)"></p>
+                      <div x-show="role.members && role.members.length" class="flex flex-wrap gap-1 items-center mt-0.5">
+                        <span class="text-[10px] text-base-content/45" x-text="$store.i18n.t('experts_members')"></span>
+                        <template x-for="m in role.members" :key="m">
+                          <span class="badge badge-ghost badge-xs text-[10px]" x-text="m"></span>
+                        </template>
+                      </div>
+                      <div x-show="pkg.installed && role.quickPrompts && role.quickPrompts.length" class="flex flex-col gap-1 mt-1">
+                        <template x-for="(p, pidx) in role.quickPrompts.slice(0, 2)" :key="pidx">
+                          <button type="button" class="btn btn-ghost btn-xs h-auto min-h-6 justify-start whitespace-normal text-left font-normal bg-base-100 hover:bg-base-300 text-[11px] py-1 px-1.5"
+                                  @click.stop="$store.experts.start(role, $store.experts.text(p))"
+                                  :disabled="$store.experts.starting" x-text="$store.experts.text(p)"></button>
+                        </template>
+                      </div>
+                    </div>
+                  </template>
+                </div>
               </div>
-              <div x-show="expert.type === 'team' && expert.members && expert.members.length" class="flex flex-wrap gap-1.5 items-center">
-                <span class="text-xs text-base-content/45" x-text="$store.i18n.t('experts_members')"></span>
-                <template x-for="member in expert.members" :key="member">
-                  <span class="badge badge-ghost badge-sm" x-text="member"></span>
+
+              <!-- Package Facet Tags -->
+              <div class="mt-auto flex flex-nowrap items-center gap-1.5 text-xs min-w-0 pt-1">
+                <template x-for="t in pkg.topics.slice(0, 2)" :key="t">
+                  <span class="badge badge-xs badge-outline truncate" :title="$store.experts.facetLabel('topic', t)" x-text="$store.experts.facetLabel('topic', t)"></span>
+                </template>
+                <template x-for="d in pkg.departments.slice(0, 1)" :key="d">
+                  <span class="badge badge-xs badge-ghost truncate" :title="$store.experts.facetLabel('department', d)" x-text="$store.experts.facetLabel('department', d)"></span>
                 </template>
               </div>
-              <div x-show="expert.quickPrompts && expert.quickPrompts.length" class="flex flex-col gap-1.5 my-1">
-                <template x-for="(prompt, index) in expert.quickPrompts" :key="index">
-                  <button type="button" class="btn btn-ghost btn-xs h-auto min-h-8 justify-start whitespace-normal text-left font-normal bg-base-100 hover:bg-base-300"
-                          @click.stop="$store.experts.start(expert, $store.experts.text(prompt))"
-                          :disabled="$store.experts.starting" x-text="$store.experts.text(prompt)"></button>
-                </template>
-              </div>
-              <button type="button" class="btn btn-sm btn-outline mt-auto w-full" @click="$store.experts.start(expert)"
-                      :disabled="$store.experts.starting" x-text="$store.i18n.t('experts_start')"></button>
+
             </div>
-          </article>
+          </div>
         </template>
       </div>
     </div>
@@ -151,6 +242,23 @@
 
       <!-- 分类与来源筛选（仅非 marketplace 显示） -->
       <div x-show="$store.plugins.filter !== 'marketplace'" class="mb-4 space-y-3">
+        <!-- 连接器来源范围切换：官方精选 vs 外部注册表 -->
+        <div x-show="$store.plugins.section === 'mcp'" class="flex items-center gap-2 mb-2">
+          <button type="button" class="btn btn-xs rounded-lg"
+                  :class="$store.plugins.connectorScope === 'curated' ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                  @click="$store.plugins.setConnectorScope('curated')"
+                  x-text="$store.i18n.t('connectors_scope_curated')"></button>
+          <button type="button" class="btn btn-xs rounded-lg"
+                  :class="$store.plugins.connectorScope === 'registry' ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                  @click="$store.plugins.setConnectorScope('registry')"
+                  x-text="$store.i18n.t('connectors_scope_registry')"></button>
+        </div>
+        <div x-show="$store.plugins.section === 'mcp' && $store.plugins.connectorScope === 'registry'"
+             class="alert alert-info py-2 px-3 text-xs mb-3 flex items-center gap-2 rounded-xl" x-cloak>
+          <span>ℹ️</span>
+          <span x-text="$store.i18n.t('connectors_registry_notice')"></span>
+        </div>
+
         <!-- 第一行：来源文字 Tab + 已选标签 + 结果数与排序 -->
         <div class="flex flex-wrap justify-between items-center gap-2">
           <!-- 左侧来源文字 tab -->
@@ -175,7 +283,7 @@
             </template>
             <button x-show="$store.plugins.hasActiveFacet || $store.plugins.status || $store.plugins.search" class="btn btn-ghost btn-xs shrink-0"
                     @click="$store.plugins.clearFilters()" x-text="$store.i18n.t('plugins_clear_filters')"></button>
-            <span class="text-xs text-base-content/60 ml-1" x-text="$store.i18n.t('plugins_results_count').replace('{0}', $store.plugins.filtered.length)"></span>
+            <span class="text-xs text-base-content/60 ml-1" x-text="$store.plugins.resultsCountText"></span>
             <div role="group" :aria-label="$store.i18n.t('plugins_sort_label')" class="bg-base-200 rounded-lg p-0.5 inline-flex items-center text-xs">
               <button type="button" class="px-2.5 py-1 rounded-md transition-all cursor-pointer"
                       :class="$store.plugins.sortMode === 'recommended' ? 'bg-base-100 shadow-sm font-medium text-base-content' : 'text-base-content/70 hover:text-base-content'"
@@ -190,7 +298,7 @@
         </div>
 
         <!-- 第二区：四维横向联动筛选矩阵 -->
-        <div class="rounded-xl bg-base-200/40 border border-base-300/70 px-3 py-2.5 space-y-1.5">
+        <div x-show="$store.plugins.hasAnyFacetCounts" class="rounded-xl bg-base-200/40 border border-base-300/70 px-3 py-2.5 space-y-1.5">
           <template x-for="key in $store.plugins.facetKeys" :key="key">
             <div x-show="$store.plugins.facetCounts(key).length > 0 || $store.plugins.facets[key]" class="flex items-start gap-2 min-w-0">
               <span class="w-16 shrink-0 text-sm font-bold text-base-content/85 pt-1 select-none" x-text="$store.plugins.facetTitle(key)"></span>
@@ -280,6 +388,46 @@
                   </template>
                 </div>
               </div>
+
+              <!-- 专家与专家团角色预览及使用入口 -->
+              <template x-if="entry.expert_previews && entry.expert_previews.length > 0">
+                <div class="mt-1 space-y-1.5 border-t border-base-300/60 pt-2" @click.stop>
+                  <div class="flex items-center justify-between text-xs text-base-content/60">
+                    <span class="font-medium" x-text="entry.expert_previews[0].type === 'team' ? $store.i18n.t('experts_team_members') : $store.i18n.t('experts_included_roles').replace('{0}', entry.expert_previews.length)"></span>
+                    <span x-show="!entry.installed" class="badge badge-xs badge-ghost" x-text="$store.i18n.t('experts_install_to_use')"></span>
+                  </div>
+                  <div class="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-0.5">
+                    <template x-for="exp in entry.expert_previews" :key="exp.id">
+                      <div class="rounded-lg bg-base-200/60 p-2 flex flex-col gap-1">
+                        <div class="flex items-center justify-between gap-1.5">
+                          <span class="text-xs font-semibold text-base-content truncate" :title="$store.experts.text(exp.displayName)" x-text="$store.experts.text(exp.displayName)"></span>
+                          <template x-if="entry.installed">
+                            <button type="button" class="btn btn-xs btn-primary shrink-0"
+                                    :disabled="$store.experts.starting"
+                                    @click.stop="$store.experts.startPackageRole(entry, exp)">
+                              <span x-text="$store.i18n.t('experts_start')"></span>
+                            </button>
+                          </template>
+                        </div>
+                        <p x-show="exp.description" class="text-[11px] text-base-content/60 line-clamp-2" :title="$store.experts.text(exp.description)" x-text="$store.experts.text(exp.description)"></p>
+                        <div x-show="exp.members && exp.members.length" class="flex flex-wrap gap-1 items-center mt-0.5">
+                          <span class="text-[10px] text-base-content/45" x-text="$store.i18n.t('experts_members')"></span>
+                          <template x-for="m in exp.members" :key="m">
+                            <span class="badge badge-ghost badge-xs text-[10px]" x-text="m"></span>
+                          </template>
+                        </div>
+                        <div x-show="entry.installed && exp.quickPrompts && exp.quickPrompts.length" class="flex flex-col gap-1 mt-1">
+                          <template x-for="(p, pidx) in exp.quickPrompts.slice(0, 2)" :key="pidx">
+                            <button type="button" class="btn btn-ghost btn-xs h-auto min-h-6 justify-start whitespace-normal text-left font-normal bg-base-100 hover:bg-base-300 text-[11px] py-1 px-1.5"
+                                    @click.stop="$store.experts.startPackageRole(entry, exp, $store.experts.text(p))"
+                                    :disabled="$store.experts.starting" x-text="$store.experts.text(p)"></button>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
 
               <!-- MCP OAuth 状态（8e-2）：需要授权徽标 + 授权/注销授权/编辑按钮 -->
               <template x-if="(!entry.type || entry.type === 'mcp') && entry.installed && $store.plugins.mcpAuth[entry.id]">

@@ -142,13 +142,30 @@ func (p *AgentDefinitionProvider) ListExperts(ctx context.Context) ([]ExpertDefi
 		}
 		var spec pluginspec.Plugin
 		if err := json.Unmarshal([]byte(row.Manifest), &spec); err != nil {
+			diags = append(diags, pluginspec.Diagnostic{
+				Severity:  "error",
+				Component: "expert",
+				Path:      row.InstallPath,
+				Rule:      "expert.manifest",
+				Message:   "plugin manifest unmarshal failed: " + err.Error(),
+			})
 			continue
 		}
 		for _, expert := range spec.Experts {
 			canonical := row.Name + ":" + expert.EntryAgent
 			var def *AgentDefinition
 			for _, entry := range spec.Agents {
-				if entry.Name != expert.EntryAgent || !withinRoot(row.InstallPath, entry.File) {
+				if entry.Name != expert.EntryAgent {
+					continue
+				}
+				if !withinRoot(row.InstallPath, entry.File) {
+					diags = append(diags, pluginspec.Diagnostic{
+						Severity:  "error",
+						Component: "expert",
+						Path:      entry.File,
+						Rule:      "expert.path",
+						Message:   fmt.Sprintf("expert %q entry agent file %q escapes install root %q", expert.ID, entry.File, row.InstallPath),
+					})
 					continue
 				}
 				a, ds, ok := pluginspec.ParseAgentFile(entry.File, entry.Name, true)
@@ -161,6 +178,13 @@ func (p *AgentDefinitionProvider) ListExperts(ctx context.Context) ([]ExpertDefi
 				break
 			}
 			if def == nil {
+				diags = append(diags, pluginspec.Diagnostic{
+					Severity:  "error",
+					Component: "expert",
+					Path:      row.InstallPath,
+					Rule:      "expert.entry",
+					Message:   fmt.Sprintf("expert %q entry agent %q not found or failed to parse in plugin %q", expert.ID, expert.EntryAgent, row.Name),
+				})
 				continue
 			}
 			out = append(out, ExpertDefinition{PluginID: row.ID, PluginName: row.Name, Expert: expert, Agent: *def})
