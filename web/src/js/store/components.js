@@ -136,7 +136,7 @@ Alpine.data('chatInput', () => ({
       this.plusView = 'main'
       this.plusQuery = ''
       this.selectedPlugin = null
-      Alpine.store('experts')?.load()
+      Alpine.store('experts')?.load(true)
       Alpine.store('plugins')?.load()
       this.loadSkillCommands()
     }

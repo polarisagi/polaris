@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/polarisagi/polaris/internal/extension/pluginspec"
 	"github.com/polarisagi/polaris/internal/protocol"
 )
 
@@ -43,7 +45,7 @@ func (h *PluginHandler) GetInstalledCatalogIDs(ctx context.Context) map[string]i
 
 // CatalogFilter 目录过滤条件（按浏览类别和来源范围隔离）。
 type CatalogFilter struct {
-	View  string // "connector", "plugin", "skill", "expert", "team", ""
+	View  string // "connector", "plugin", "skill", ""
 	Scope string // "curated", "registry", "all", ""
 }
 
@@ -67,10 +69,6 @@ func matchViewFilter(entry protocol.RegistryEntry, view string) bool {
 		return slices.Contains(entry.BrowseKinds, "plugin") || (len(entry.BrowseKinds) == 0 && entry.Type == "plugin")
 	case "skill":
 		return slices.Contains(entry.BrowseKinds, "skill") || entry.Type == "skill"
-	case "expert":
-		return slices.Contains(entry.BrowseKinds, "expert")
-	case "team":
-		return slices.Contains(entry.BrowseKinds, "team")
 	default:
 		return true
 	}
@@ -109,7 +107,7 @@ func parseCustomEntryConfig(configJSON string, e *protocol.RegistryEntry) {
 // AppendCustomCatalogs 追加用户自建扩展（origin=user）到目录列表。
 // 全走 extension_instances，不再散查 skills/plugins/apps 三表。
 func (h *PluginHandler) AppendCustomCatalogs(ctx context.Context, result []protocol.RegistryEntry, _ map[string]installedInstance, filter CatalogFilter) []protocol.RegistryEntry {
-	if filter.Scope == "registry" || filter.View == "expert" || filter.View == "team" {
+	if filter.Scope == "registry" {
 		return result
 	}
 
@@ -174,8 +172,21 @@ func (h *PluginHandler) getDisabledMarketplaceIDs(ctx context.Context) map[strin
 }
 
 func inferBrowseKinds(entry protocol.RegistryEntry, mpID string) []string {
+	// 旧版同步曾将官方绝对路径全部回退为普通插件，按原始来源排除专用目录。
+	if mpID == "polarisagi/polaris-official" && len(entry.Entry) > 0 {
+		var pkg pluginspec.MarketplaceEntry
+		if json.Unmarshal(entry.Entry, &pkg) == nil {
+			dir := filepath.Base(filepath.Dir(filepath.Clean(pkg.Source.Path)))
+			if dir == "experts" || dir == "teams" {
+				return nil
+			}
+		}
+	}
 	if len(entry.BrowseKinds) > 0 {
-		return entry.BrowseKinds
+		// 旧快照可能混有已下线的浏览类别，保留仍可展示的部分。
+		return slices.DeleteFunc(entry.BrowseKinds, func(kind string) bool {
+			return kind != "plugin" && kind != "connector" && kind != "skill"
+		})
 	}
 	if mpID == "mcp-registry" || entry.Type == "mcp" {
 		return []string{"connector"}
@@ -183,16 +194,8 @@ func inferBrowseKinds(entry protocol.RegistryEntry, mpID string) []string {
 	if entry.Type == "skill" {
 		return []string{"skill"}
 	}
-	if mpID == "polarisagi/polaris-official" {
-		if strings.Contains(entry.ID, "polaris-mcp-") {
-			return []string{"connector"}
-		}
-		if strings.Contains(entry.ID, "-team") {
-			return []string{"team"}
-		}
-		if strings.Contains(entry.ID, "-experts-") || strings.Contains(entry.ID, "-agency-") {
-			return []string{"expert"}
-		}
+	if mpID == "polarisagi/polaris-official" && strings.Contains(entry.ID, "polaris-mcp-") {
+		return []string{"connector"}
 	}
 	return []string{"plugin"}
 }
@@ -269,6 +272,9 @@ func (h *PluginHandler) AppendCachedCatalogs(ctx context.Context, result []proto
 		}
 
 		entry.BrowseKinds = inferBrowseKinds(entry, mpID)
+		if len(entry.BrowseKinds) == 0 {
+			continue
+		}
 
 		// 按视图与来源范围过滤
 		if !matchCatalogFilter(entry, filter) {

@@ -43,42 +43,6 @@ func FindMCPConfig(dir string) (string, error) {
 	return "", os.ErrNotExist
 }
 
-// ExpertPreview 目录中插件声明的专家/团队纯展示预览（不含指令正文、路径及权限）。
-type ExpertPreview struct {
-	ID           string              `json:"id"`
-	Type         string              `json:"type"` // "agent" | "team"
-	EntryAgent   string              `json:"entryAgent"`
-	DisplayName  map[string]string   `json:"displayName"`
-	Description  map[string]string   `json:"description"`
-	QuickPrompts []map[string]string `json:"quickPrompts,omitempty"`
-	Members      []string            `json:"members,omitempty"`
-	Greeting     map[string]string   `json:"greeting,omitempty"`
-}
-
-// ExpertCatalogEntry 专家发现视图条目（预览 + 关联包与安装可用状态）。
-type ExpertCatalogEntry struct {
-	CatalogID         string              `json:"catalog_id"`
-	MarketplaceID     string              `json:"marketplace_id"`
-	ExpertID          string              `json:"expert_id"`
-	Type              string              `json:"type"` // "agent" | "team"
-	EntryAgent        string              `json:"entryAgent"`
-	DisplayName       map[string]string   `json:"displayName"`
-	Description       map[string]string   `json:"description"`
-	QuickPrompts      []map[string]string `json:"quickPrompts,omitempty"`
-	Members           []string            `json:"members,omitempty"`
-	Greeting          map[string]string   `json:"greeting,omitempty"`
-	PackageName       string              `json:"package_name"`
-	PackageTitle      string              `json:"package_title"`
-	PackageTitleZh    string              `json:"package_title_zh,omitempty"`
-	Installed         bool                `json:"installed"`
-	InstalledPluginID string              `json:"installed_plugin_id,omitempty"`
-	Availability      string              `json:"availability"` // "available_to_install" | "installed_disabled" | "ready" | "invalid"
-	Topics            []string            `json:"topics,omitempty"`
-	Departments       []string            `json:"departments,omitempty"`
-	Industries        []string            `json:"industries,omitempty"`
-	Life              []string            `json:"life,omitempty"`
-}
-
 type RegistryEntry struct {
 	// ID 全局唯一 slug，格式："{publisher}/{name}" 或 "mcp/{name}"
 	ID        string `json:"id" yaml:"id"`
@@ -89,10 +53,8 @@ type RegistryEntry struct {
 
 	// MarketplaceID 来源市场 ID（关联得出，不依赖 publisher 单独判断）
 	MarketplaceID string `json:"marketplace_id,omitempty" yaml:"marketplace_id,omitempty"`
-	// BrowseKinds 浏览用途类别 ("plugin" | "connector" | "skill" | "expert" | "team")
+	// BrowseKinds 浏览用途类别 ("plugin" | "connector" | "skill")
 	BrowseKinds []string `json:"browse_kinds,omitempty" yaml:"browse_kinds,omitempty"`
-	// ExpertPreviews 专家/团队白名单展示预览
-	ExpertPreviews []ExpertPreview `json:"expert_previews,omitempty" yaml:"expert_previews,omitempty"`
 
 	Name        string            `json:"name" yaml:"name"`
 	Description string            `json:"description" yaml:"description"`

@@ -225,107 +225,84 @@ func safePackagePath(root, subPath string) (string, string, bool) {
 	if subPath == "" {
 		return "", "", false
 	}
-	cleanRel := filepath.Clean(subPath)
-	if filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, "..") {
-		return "", "", false
-	}
-
-	pkgDir := filepath.Join(root, cleanRel)
-	rel, err := filepath.Rel(root, pkgDir)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return "", "", false
-	}
-
-	evalRoot, err := filepath.EvalSymlinks(root)
+	rootAbs, err := filepath.Abs(root)
 	if err != nil {
-		evalRoot = root
-	}
-	evalPkgDir, err := filepath.EvalSymlinks(pkgDir)
-	if err != nil {
-		evalPkgDir = pkgDir
-	}
-	evalRel, err := filepath.Rel(evalRoot, evalPkgDir)
-	if err != nil || strings.HasPrefix(evalRel, "..") {
 		return "", "", false
 	}
-	return pkgDir, cleanRel, true
+	pkgDir, rel, ok := absolutePackagePath(rootAbs, subPath)
+	if !ok || !resolvedPathWithinRoot(rootAbs, pkgDir) {
+		return "", "", false
+	}
+	return pkgDir, filepath.ToSlash(rel), true
 }
 
-func fallbackBrowseKind(cleanRel string) []string {
-	if strings.HasPrefix(cleanRel, "mcp/") || cleanRel == "mcp" {
-		return []string{"connector"}
-	}
-	if strings.HasPrefix(cleanRel, "experts/") {
-		return []string{"expert"}
-	}
-	if strings.HasPrefix(cleanRel, "teams/") {
-		return []string{"team"}
-	}
-	return []string{"plugin"}
-}
-
-func resolveBrowseKinds(cleanRel string, p *pluginspec.Plugin, expertKinds []string) []string {
-	var browseKinds []string
-	browseKinds = append(browseKinds, expertKinds...)
-
-	isMCPDir := strings.HasPrefix(cleanRel, "mcp/") || cleanRel == "mcp"
-	if isMCPDir || (len(p.MCPServers) > 0 && len(p.Experts) == 0 && len(p.Skills) == 0 && len(p.Channels) == 0) {
-		browseKinds = append(browseKinds, "connector")
-	}
-	if len(p.Skills) > 0 {
-		browseKinds = append(browseKinds, "skill")
-	}
-	if strings.HasPrefix(cleanRel, "plugins/") || len(browseKinds) == 0 {
-		browseKinds = append(browseKinds, "plugin")
-	}
-
-	seen := make(map[string]bool, len(browseKinds))
-	unique := make([]string, 0, len(browseKinds))
-	for _, k := range browseKinds {
-		if !seen[k] {
-			seen[k] = true
-			unique = append(unique, k)
+func absolutePackagePath(root, subPath string) (string, string, bool) {
+	pkgDir := subPath
+	if !filepath.IsAbs(pkgDir) {
+		cleanRel := filepath.Clean(pkgDir)
+		if pathEscapesRoot(cleanRel) {
+			return "", "", false
 		}
+		pkgDir = filepath.Join(root, cleanRel)
 	}
-	return unique
+	var err error
+	pkgDir, err = filepath.Abs(pkgDir)
+	if err != nil {
+		return "", "", false
+	}
+	rel, err := filepath.Rel(root, pkgDir)
+	if err != nil || filepath.IsAbs(rel) || pathEscapesRoot(rel) {
+		return "", "", false
+	}
+	return pkgDir, rel, true
 }
 
-// extractPackagePreview 仅从同源且安全的本地目录解析白名单展示字段，不注册运行时。
-func extractPackagePreview(root string, e pluginspec.MarketplaceEntry) ([]string, []protocol.ExpertPreview) {
-	pkgDir, cleanRel, ok := safePackagePath(root, e.Source.Path)
-	if !ok {
-		return []string{"plugin"}, nil
-	}
+func pathEscapesRoot(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
 
-	// 尝试通过 pluginspec.Load 归一化解析包清单
+func resolvedPathWithinRoot(root, path string) bool {
+	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
+	if rootErr == nil {
+		root = resolvedRoot
+	}
+	resolvedPath, pathErr := filepath.EvalSymlinks(path)
+	if pathErr == nil {
+		path = resolvedPath
+	}
+	evalRel, err := filepath.Rel(root, path)
+	return err == nil && !filepath.IsAbs(evalRel) && !pathEscapesRoot(evalRel)
+}
+
+func packageBrowseKinds(root string, e pluginspec.MarketplaceEntry) []string {
+	pkgDir, rel, ok := safePackagePath(root, e.Source.Path)
+	if !ok {
+		return []string{"plugin"}
+	}
+	dir, _, _ := strings.Cut(rel, "/")
+	// 专用角色目录不应回落到普通插件列表。
+	if dir == "experts" || dir == "teams" {
+		return nil
+	}
 	p, err := pluginspec.Load(pkgDir, pluginspec.LoadOptions{Entry: &e, FallbackName: e.Name})
 	if err != nil {
-		slog.Warn("marketplace: failed to parse package preview", "package", e.Name, "err", err)
-		return fallbackBrowseKind(cleanRel), nil
-	}
-
-	var previews []protocol.ExpertPreview
-	var expertKinds []string
-	for _, exp := range p.Experts {
-		previews = append(previews, protocol.ExpertPreview{
-			ID:           exp.ID,
-			Type:         exp.Type,
-			EntryAgent:   exp.EntryAgent,
-			DisplayName:  exp.DisplayName,
-			Description:  exp.Description,
-			QuickPrompts: exp.QuickPrompts,
-			Members:      exp.Members,
-			Greeting:     exp.Greeting,
-		})
-		switch exp.Type {
-		case "team":
-			expertKinds = append(expertKinds, "team")
-		case "agent":
-			expertKinds = append(expertKinds, "expert")
+		slog.Warn("marketplace: failed to classify package", "package", e.Name, "err", err)
+		if dir == "mcp" {
+			return []string{"connector"}
 		}
+		return []string{"plugin"}
 	}
-
-	return resolveBrowseKinds(cleanRel, p, expertKinds), previews
+	var kinds []string
+	if dir == "mcp" || (len(p.MCPServers) > 0 && len(p.Skills) == 0 && len(p.Channels) == 0) {
+		kinds = append(kinds, "connector")
+	}
+	if len(p.Skills) > 0 {
+		kinds = append(kinds, "skill")
+	}
+	if dir == "plugins" || len(kinds) == 0 {
+		kinds = append(kinds, "plugin")
+	}
+	return kinds
 }
 
 // pluginEntries 市场清单 → 目录条目。NOT_AVAILABLE（Codex）不列出；直链市场无法解析相对路径来源
@@ -350,12 +327,12 @@ func pluginEntries(mp protocol.Marketplace, root string, fromURL bool) ([]protoc
 		if err != nil {
 			return nil, apperr.Wrap(apperr.CodeInternal, "CatalogSync: marshal entry", err)
 		}
-		var browseKinds []string
-		var expertPreviews []protocol.ExpertPreview
+		browseKinds := []string{"plugin"}
 		if !fromURL && (e.Source.Type == pluginspec.SourceGitSubdir || e.Source.Type == pluginspec.SourceRelative) {
-			browseKinds, expertPreviews = extractPackagePreview(root, e)
-		} else {
-			browseKinds = []string{"plugin"}
+			browseKinds = packageBrowseKinds(root, e)
+			if len(browseKinds) == 0 {
+				continue
+			}
 		}
 		out = append(out, protocol.RegistryEntry{
 			ID:              mp.ID + "/" + e.Name,
@@ -371,7 +348,6 @@ func pluginEntries(mp protocol.Marketplace, root string, fromURL bool) ([]protoc
 			Entry:           raw,
 			AllowCrossDeps:  m.AllowCrossMarketplaceDeps,
 			BrowseKinds:     browseKinds,
-			ExpertPreviews:  expertPreviews,
 		})
 	}
 	return out, nil

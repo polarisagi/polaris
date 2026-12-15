@@ -156,12 +156,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const chat = Alpine.store('chat')
       if (chat?.expertBinding) Alpine.store('experts')?.load()
     } else if (mapped === 'plugins') {
-      const plugins = Alpine.store('plugins')
-      if (plugins?.section === 'expert' || plugins?.section === 'team') {
-        Alpine.store('experts')?.load()
-      } else {
-        plugins?.load()
-      }
+      Alpine.store('plugins')?.load()
     }
   })
 })

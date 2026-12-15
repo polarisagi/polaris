@@ -20,7 +20,7 @@ Alpine.store('nav', {
       if (options.section) {
         plugins?.setSection(options.section)
       } else if (!options.preserveSection) {
-        plugins?.setSection('expert')
+        plugins?.setSection('plugin')
       } else {
         plugins?.load()
       }

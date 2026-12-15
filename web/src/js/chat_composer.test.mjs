@@ -160,7 +160,7 @@ test('runBoundedQueue handles worker errors without crashing queue', async () =>
   assert.equal(results.results[1].ok, false)
 })
 
-test('experts.start creates session from plugins page and prevents stale response overwrite', async () => {
+test('experts.start creates session from chat and prevents stale response overwrite', async () => {
   const fs = await import('node:fs')
   const vm = await import('node:vm')
 
@@ -168,7 +168,6 @@ test('experts.start creates session from plugins page and prevents stale respons
     .replace(/^import .*\n/gm, '')
 
   let boundSession = null
-  let submittedPrompt = null
   let navigatedTo = null
 
   const mockChat = {
@@ -183,13 +182,10 @@ test('experts.start creates session from plugins page and prevents stale respons
       this.expertBinding = { expertID: expert.id }
     },
     saveDraft() {},
-    async submit(prompt) {
-      submittedPrompt = prompt
-    }
   }
 
   const mockNav = {
-    page: 'plugins',
+    page: 'chat',
     revision: 10,
     navigate(p) { navigatedTo = p }
   }
@@ -238,14 +234,13 @@ test('experts.start creates session from plugins page and prevents stale respons
     agent: { name: 'canonical_expert_profile' }
   }
 
-  // 1. Calling start from 'plugins' page should SUCCEED and navigate to chat
-  await storeInstance.start(sampleExpert, 'hello quick prompt')
+  await storeInstance.start(sampleExpert)
 
   assert.equal(navigatedTo, 'chat')
   assert.equal(sessionRequestBody.agent_profile, 'canonical_expert_profile')
   assert.equal(sessionRequestBody.project_id, 'proj_test')
   assert.equal(boundSession.data.session_id, 'sess_123')
-  assert.equal(submittedPrompt, 'hello quick prompt')
+  assert.equal(boundSession.opts.preserveDraft, true)
 
   // 2. Stale response test: if nav.revision changes during fetch, view should NOT be bound
   let slowFetchResolve
@@ -302,30 +297,16 @@ test('plugins store section switching keeps filter valid and isolates catalog co
 
   vm.runInContext(pluginsCode, ctx)
 
-  // Initial defaults
-  assert.equal(storeInstance.section, 'expert')
-  assert.equal(storeInstance.isCatalogSection, false)
-  assert.equal(storeInstance.filter, 'plugin')
-
-  // Switch to team section
-  loadedExperts = false
-  storeInstance.setSection('team')
-  assert.equal(storeInstance.section, 'team')
-  assert.equal(storeInstance.isCatalogSection, false)
-  // Filter MUST remain a valid backend type, NEVER 'team' or 'expert'
-  assert.equal(storeInstance.filter, 'plugin')
-  assert.equal(loadedExperts, true)
-
-  // Switch to catalog section (mcp / 连接器)
-  storeInstance.setSection('mcp')
-  assert.equal(storeInstance.section, 'mcp')
-  assert.equal(storeInstance.filter, 'mcp')
-  assert.equal(storeInstance.isCatalogSection, true)
-
-  // openPluginTab switches to plugin section and filter
-  storeInstance.openPluginTab()
   assert.equal(storeInstance.section, 'plugin')
   assert.equal(storeInstance.filter, 'plugin')
-  assert.equal(storeInstance.isCatalogSection, true)
+  const sections = []
+  storeInstance.load = () => sections.push(storeInstance.section)
+  for (const section of ['expert', 'team', 'mcp', 'skill', 'marketplace', 'plugin']) {
+    storeInstance.setSection(section)
+    assert.equal(storeInstance.filter, storeInstance.section)
+  }
+  assert.deepEqual(sections, ['mcp', 'skill', 'marketplace', 'plugin'])
+  assert.equal(loadedExperts, false)
+  const page = fs.readFileSync(new URL('../pages/plugins.html', import.meta.url), 'utf8')
+  assert.doesNotMatch(page, /expert|team|专家/i)
 })
-

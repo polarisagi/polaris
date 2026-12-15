@@ -9,6 +9,17 @@ ignore = [
     # 本项目仅使用 surrealdb 嵌入式引擎（kv-mem/kv-rocksdb），不通过其发起或验证公网 JWT/TLS 秘钥协商，无侧信道攻击面。
     # 上游 surrealdb 升级后删除本条。
     "RUSTSEC-2026-0387",
+    # curve25519-dalek 4.1.3 经 surrealdb→surrealdb-core/surrealdb-expr→jsonwebtoken→ed25519-dalek 2.x 引入；
+    # 修复在 >=5.1.0（需 jsonwebtoken >=12 + ed25519-dalek >=3），当前 surrealdb 最新版仍锁定旧大版本。
+    # 4.0.0–4.1.3 仅在 nightly 编译器 + AVX-512（avx512ifma/avx512vl）下触发，本仓使用稳定版 rustc 且不使用 JWT Ed25519 验签。
+    # 上游 surrealdb 升至 jsonwebtoken >=12 后删除本条。
+    "RUSTSEC-2026-0620",
+    # chrono（unmaintained，全版本受影响，无升级版）经 surrealdb 与 cedar-policy-core 传递引入，substrate 未直接使用；
+    # 保留 unmaintained = "all" 门控并仅豁免此已知传递依赖，待上游迁移至 jiff/time 后删除本条。
+    "RUSTSEC-2026-0543",
+    # humantime（unmaintained，全版本受影响，无升级版）经 surrealdb-rpc 与 object_store 传递引入，substrate 未直接使用；
+    # 保留 unmaintained = "all" 门控并仅豁免此已知传递依赖，待上游 surrealdb 移除/替换后删除本条。
+    "RUSTSEC-2026-0542",
 ]
 
 [bans]
