@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/polarisagi/polaris/internal/extension/mcp"
 	"github.com/polarisagi/polaris/internal/extension/pluginspec"
@@ -43,7 +42,24 @@ func (r *PluginVarsResolver) ResolvePluginVars(ctx context.Context, pluginID, se
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return pluginspec.Vars{}, apperr.Wrap(apperr.CodeInternal, "PluginVarsResolver: create data dir", err)
 	}
-	vars := pluginspec.Vars{PluginRoot: root, PluginData: data, StartupTimeout: r.startupTimeout(ctx, pluginID, serverID)}
+	vars := pluginspec.Vars{PluginRoot: root, PluginData: data}
+	manifest, loadErr := r.extRepo.GetPluginManifest(ctx, pluginID)
+	var plug pluginspec.Plugin
+	if loadErr != nil || json.Unmarshal([]byte(manifest), &plug) != nil {
+		return pluginspec.Vars{}, apperr.New(apperr.CodeInvalidInput, "plugin manifest unavailable")
+	}
+	for _, srv := range plug.MCPServers {
+		if serverID == "plugin_"+pluginID+"_"+srv.Name {
+			vars.StartupTimeout = srv.StartupTimeout()
+		}
+	}
+	if plug.UpstreamDigest != "" {
+		digest, checkErr := pluginspec.TreeDigest(root)
+		if checkErr != nil || digest != plug.UpstreamDigest || r.config == nil {
+			return pluginspec.Vars{}, apperr.New(apperr.CodeForbidden, "upstream files or config unavailable")
+		}
+		vars.Upstream = true
+	}
 	if r.config == nil {
 		return vars, nil
 	}
@@ -58,25 +74,6 @@ func (r *PluginVarsResolver) ResolvePluginVars(ctx context.Context, pluginID, se
 	}
 	vars.UserConfig = values
 	return vars, nil
-}
-
-// startupTimeout 从 plugins.manifest 快照取该子 MCP 声明的 startup_timeout_sec。
-// 尽力而为：快照缺失/损坏只退回默认启动超时，不阻断启动。
-func (r *PluginVarsResolver) startupTimeout(ctx context.Context, pluginID, serverID string) time.Duration {
-	manifest, err := r.extRepo.GetPluginManifest(ctx, pluginID)
-	if err != nil || manifest == "" {
-		return 0
-	}
-	var plug pluginspec.Plugin
-	if json.Unmarshal([]byte(manifest), &plug) != nil {
-		return 0
-	}
-	for _, srv := range plug.MCPServers {
-		if serverID == "plugin_"+pluginID+"_"+srv.Name {
-			return srv.StartupTimeout()
-		}
-	}
-	return 0
 }
 
 // ResolveSkillRenderContext 插件技能渲染上下文（实现 skill.PluginRenderContextResolver）：

@@ -45,6 +45,9 @@ func (f *SourceFetcher) Fetch(ctx context.Context, src pluginspec.PluginSource, 
 	}
 	switch src.Type {
 	case pluginspec.SourceRelative:
+		if strings.HasSuffix(strings.ToLower(src.Path), ".zip") {
+			return Fetched{Dir: destDir}, extractPluginZip(src.Path, destDir)
+		}
 		return Fetched{Dir: destDir}, copyTree(src.Path, destDir)
 	case pluginspec.SourceGitHub:
 		return f.fetchGit(ctx, "https://github.com/"+src.Repo+".git", firstNonEmpty(ref, src.Ref), src.SHA, "", destDir)
@@ -116,6 +119,11 @@ func (f *SourceFetcher) fetchGit(ctx context.Context, repoURL, ref, sha, subdir,
 	if err := downloader.GitFetchRevision(ctx, validator, repoURL, ref, sha, clone); err != nil {
 		return Fetched{}, apperr.Wrap(apperr.CodeOf(err), "marketplace: git-subdir source", err)
 	}
+	if sha != "" {
+		if err := checkGitTree(clone, subdir); err != nil {
+			return Fetched{}, err
+		}
+	}
 	sub := filepath.Join(clone, filepath.FromSlash(subdir))
 	if rel, err := filepath.Rel(clone, sub); err != nil || strings.HasPrefix(rel, "..") {
 		return Fetched{}, apperr.New(apperr.CodeInvalidInput, "marketplace: git-subdir path escapes the repository")
@@ -176,7 +184,17 @@ func (f *SourceFetcher) fetchArchive(ctx context.Context, src pluginspec.PluginS
 	if src.SHA256 != "" && !strings.EqualFold(src.SHA256, digest) {
 		return apperr.New(apperr.CodeInvalidInput, "marketplace: archive sha256 mismatch")
 	}
-	stage := destDir + ".stage"
+	return extractPluginZip(zipPath, destDir)
+}
+
+func extractPluginZip(zipPath, destDir string) error {
+	if err := checkZip(zipPath); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(destDir), ".plugin-*")
+	if err != nil {
+		return apperr.Wrap(apperr.CodeInternal, "plugin staging", err)
+	}
 	defer os.RemoveAll(stage) //nolint:errcheck
 	if err := downloader.ExtractZip(zipPath, stage, nil); err != nil {
 		return apperr.Wrap(apperr.CodeInvalidInput, "marketplace: extract archive", err)
@@ -194,7 +212,7 @@ func pluginRootWithin(dir string) string {
 }
 
 func hasPluginMarker(dir string) bool {
-	for _, m := range []string{".claude-plugin", ".codex-plugin", "plugin.json", "skills", "commands", "agents", "hooks", "SKILL.md"} {
+	for _, m := range []string{".codebuddy-plugin", ".claude-plugin", ".codex-plugin", "plugin.json", "skills", "commands", "agents", "hooks", "SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(dir, m)); err == nil {
 			return true
 		}
@@ -256,6 +274,8 @@ func copyTree(src, dst string) error {
 		switch {
 		case d.Type()&os.ModeSymlink != 0:
 			return nil
+		case !d.IsDir() && !d.Type().IsRegular():
+			return invalidSource("unsupported link or special file in plugin")
 		case d.IsDir():
 			return os.MkdirAll(target, 0o755) //nolint:wrapcheck
 		}
@@ -284,7 +304,10 @@ func copyRegular(src, dst string) error {
 		out.Close() //nolint:errcheck
 		return apperr.Wrap(apperr.CodeInternal, "copyRegular", err)
 	}
-	return out.Close() //nolint:wrapcheck
+	if err := out.Close(); err != nil {
+		return apperr.Wrap(apperr.CodeInternal, "copyRegular: close", err)
+	}
+	return nil
 }
 
 func firstNonEmpty(vals ...string) string {

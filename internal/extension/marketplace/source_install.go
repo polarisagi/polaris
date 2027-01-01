@@ -2,6 +2,8 @@ package marketplace
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -11,15 +13,24 @@ import (
 )
 
 // SourceInstallRequest 用户直接给出来源（不经市场目录）的插件/技能安装。
-// ExtensionID 应为 InstanceID(Name, SourceIdentity(Name))，安装目录同样按该身份派生（ADR-0124）。
+// ExtensionID 由 InstanceID 和 ImportIdentity 派生，安装目录同样按该身份派生（ADR-0124）。
 type SourceInstallRequest struct {
-	ExtensionID string
-	Name        string
-	ExtType     string // plugin / skill
-	Principal   string
-	TrustTier   int
-	BypassAuth  bool
-	Source      pluginspec.PluginSource
+	ExtensionID   string
+	Name          string
+	ExtType       string // plugin / skill
+	Principal     string
+	TrustTier     int
+	BypassAuth    bool
+	Source        pluginspec.PluginSource
+	PreviewDigest string
+}
+
+// ImportIdentity 本地包及归档按来源分开，避免同名工作台或专家团复用安装目录。
+func ImportIdentity(name, kind string, src pluginspec.PluginSource) string {
+	if kind != "plugin" || (src.Type != pluginspec.SourceRelative && src.Type != pluginspec.SourceArchive) {
+		return SourceIdentity(name)
+	}
+	return SourceIdentity(fmt.Sprintf("%s-%x", name, sha256.Sum256([]byte(src.Type+"|"+src.Path+"|"+src.URL))))
 }
 
 // InstallFromSource 取回来源并安装。直接来源不属于任何市场：插件依赖只能匹配已安装插件，缺失时
@@ -28,7 +39,7 @@ func (c *CatalogInstaller) InstallFromSource(ctx context.Context, req SourceInst
 	if req.ExtType != "plugin" && req.ExtType != "skill" {
 		return apperr.New(apperr.CodeInvalidInput, "InstallFromSource: unsupported type "+req.ExtType)
 	}
-	dest, err := InstallDir(c.extDir, SourceIdentity(req.Name))
+	dest, err := InstallDir(c.extDir, ImportIdentity(req.Name, req.ExtType, req.Source))
 	if err != nil {
 		return err
 	}
@@ -49,6 +60,14 @@ func (c *CatalogInstaller) InstallFromSource(ctx context.Context, req SourceInst
 	if _, err := c.fetcher.Fetch(ctx, req.Source, "", dest); err != nil {
 		c.fail(ctx, req.ExtensionID, err)
 		return apperr.Wrap(apperr.CodeOf(err), "InstallFromSource: fetch", err)
+	}
+	if req.PreviewDigest != "" {
+		digest, err := pluginspec.TreeDigest(dest)
+		if err != nil || digest != req.PreviewDigest {
+			conflict := apperr.New(apperr.CodeConflict, "source changed after preview")
+			c.fail(ctx, req.ExtensionID, conflict)
+			return conflict
+		}
 	}
 	if err := c.mgr.CompleteInstall(ctx, installReq, dest); err != nil {
 		return apperr.Wrap(apperr.CodeOf(err), "InstallFromSource: complete "+req.Name, err)

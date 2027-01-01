@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { marked } from 'marked'
 import { sanitizeHtml, sanitizeUrl, setDOMParser } from './sanitize.mjs'
+import { LOCAL_TAXONOMY, PURPOSE_DEFS, resolveLocalFacetLabel } from './catalog_purposes.mjs'
 
 const require = createRequire(import.meta.url)
 const { parseHTML } = require('linkedom')
@@ -70,6 +71,9 @@ function createRealStore(options = {}) {
       }
     },
     authHeaders: () => ({ 'Content-Type': 'application/json' }),
+    LOCAL_TAXONOMY,
+    PURPOSE_DEFS,
+    resolveLocalFacetLabel,
     readHTTPError: async () => null,
     readHTTPErrorMessage: async (res) => (res && res.statusText) || 'HTTP error',
     mcpAppsHost: {},

@@ -143,7 +143,7 @@
       <div class="max-w-3xl mx-auto w-full flex flex-col" :class="($store.chat.messages.length === 0 && $store.chat.state === 'IDLE') ? '' : 'min-h-full'">
 
         <!-- Empty State -->
-        <div class="flex flex-col items-center justify-center text-base-content/60 space-y-4 py-8 transition-opacity duration-300" x-show="$store.chat.messages.length === 0 && $store.chat.state === 'IDLE' && !$store.chat.expertBinding" x-cloak>
+        <div class="flex flex-col items-center justify-center text-base-content/60 space-y-4 py-8 transition-opacity duration-300" x-show="$store.chat.messages.length === 0 && $store.chat.state === 'IDLE' && !$store.chat.expertBinding && !$store.workbench.active" x-cloak>
           <div class="p-4 bg-base-200 rounded-full">
             <svg class="w-12 h-12" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456ZM16.894 20.567 16.5 21.75l-.394-1.183a2.25 2.25 0 0 0-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 0 0 1.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 0 0 1.423 1.423l1.183.394-1.183.394a2.25 2.25 0 0 0-1.423 1.423Z"/></svg>
           </div>
@@ -515,6 +515,49 @@
 
   <!-- Input Area -->
   <div class="p-4 shrink-0 w-full max-w-3xl mx-auto transition-all duration-500 ease-in-out" :class="($store.chat.messages.length === 0 && $store.chat.state === 'IDLE') ? '' : 'pb-8'" x-data="chatInput">
+    <template x-if="$store.workbench.active">
+      <section class="mb-3 space-y-2 max-h-[35vh] overflow-auto" x-data="{ get desk() { return $store.workbench.active } }">
+        <div class="flex items-center gap-3">
+          <template x-if="desk.row.workbench.icon"><img class="size-7 rounded" alt="" :src="desk.row.workbench.icon"></template>
+          <strong class="text-primary" :style="{color: ['blue','purple','pink','red','orange','yellow','green','gray'].includes(desk.row.workbench.theme) ? desk.row.workbench.theme : ''}" x-text="desk.row.workbench.name"></strong>
+          <button class="btn btn-sm btn-ghost ml-auto" @click="$store.workbench.exit()" x-text="$store.i18n.t('wb_exit')"></button>
+        </div>
+        <p class="font-semibold text-lg" x-show="!$store.chat.messages.length" x-text="desk.row.workbench.greeting"></p>
+        <div class="flex gap-2 flex-wrap">
+          <template x-if="desk.row.workbench.home_html && !$store.chat.messages.length">
+            <div class="w-full">
+              <button class="btn btn-sm" :disabled="desk.error || $store.workbench.busy" @click="$store.workbench.launch($refs.home)" x-text="$store.i18n.t('wb_page')"></button>
+              <span x-show="desk.pageFailed" x-text="$store.i18n.t('wb_timeout')"></span>
+              <div x-ref="home"></div>
+            </div>
+          </template>
+          <template x-for="r in desk.row.workbench.resources || []">
+            <label class="text-xs"><span x-text="r.source + ' · ' + r.type + ' · ' + r.id"></span>
+              <select class="select select-sm" :disabled="$store.workbench.busy || $store.chat.isActive" @change="$store.workbench.bind(r,$event.target.value)">
+                <option value="" x-text="$store.i18n.t('wb_bind')"></option>
+                <template x-for="(c,i) in desk.options"><option :value="i+1" x-text="c.command + ' · ' + c.plugin_id"></option></template>
+              </select>
+            </label>
+          </template>
+          <template x-for="item in desk.row.workbench.limitations || []"><span class="text-warning text-xs" x-text="$store.i18n.t('wb_limited') + ' · ' + item"></span></template>
+          <pre x-show="desk.toolResult" class="text-sm whitespace-pre-wrap break-words" x-text="desk.toolResult"></pre>
+          <template x-for="q in desk.selected?.questions || []"><button class="btn btn-sm" @click="$store.workbench.prefill(q)" x-text="q.title"></button></template>
+          <template x-for="task in desk.tasks.filter(t => t.scope !== ($store.chat.messages.length ? 'homeOnly' : 'conversationOnly')).slice(0,$store.workbench.more ? undefined : 8)" :key="task.index">
+            <button class="btn btn-sm rounded-full" :class="desk.selected?.index === task.index ? 'btn-primary' : 'btn-outline'"
+                    :disabled="task.error || $store.workbench.busy || $store.experts.starting || $store.chat.isActive"
+                    :title="task.target" @click="$store.workbench.pick(task)">
+              <template x-if="task.icon"><img class="size-4" alt="" :src="task.icon"></template>
+              <span x-text="task.title + (task.error ? ' · ' + $store.i18n.t(task.error) : '')"></span>
+            </button>
+          </template>
+          <button class="btn btn-sm btn-ghost" x-show="desk.tasks.length > 8" @click="$store.workbench.more = !$store.workbench.more" x-text="$store.i18n.t($store.workbench.more ? 'wb_less' : 'wb_more')"></button>
+          <button class="btn btn-sm btn-ghost" x-show="desk.error || desk.tasks.some(t => t.error)" @click="$store.workbench.refresh()" x-text="$store.i18n.t('ui_retry')"></button>
+          <span x-show="$store.workbench.busy" class="loading loading-spinner loading-xs"></span>
+        </div>
+        <p class="text-xs text-warning" x-show="desk.error" x-text="desk.error && $store.i18n.t(desk.error)"></p>
+        <p class="text-xs opacity-70" x-text="desk.selected ? $store.i18n.t('wb_target') + ' · ' + desk.selected.label : $store.i18n.t('wb_plain')"></p>
+      </section>
+    </template>
     <div class="relative bg-base-100 hover:bg-base-200/60 shadow-md border border-base-300 focus-within:bg-base-100 focus-within:border-primary/50 focus-within:shadow-lg transition-all duration-300 flex flex-col p-2 px-4 rounded-[36px]">
       
       <!-- Plus Capability Menu Popup -->

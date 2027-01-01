@@ -24,14 +24,14 @@ func (r *SQLiteExtensionRepository) ReplaceCatalogOverlay(ctx context.Context, r
 		return apperr.Wrap(apperr.CodeInternal, "SQLiteExtensionRepository.ReplaceCatalogOverlay delete", err)
 	}
 	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO extension_catalog_overlay(catalog_id, src_hash, name_zh, summary_zh, description_zh, description_en, topics, departments, industries, life, featured)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+		`INSERT INTO extension_catalog_overlay(catalog_id, src_hash, name_zh, summary_zh, summary_en, description_zh, description_en, topics, departments, industries, life, featured)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return apperr.Wrap(apperr.CodeInternal, "SQLiteExtensionRepository.ReplaceCatalogOverlay prepare", err)
 	}
 	defer stmt.Close()
 	for _, o := range rows {
-		if _, err := stmt.ExecContext(ctx, o.CatalogID, o.SrcHash, o.NameZh, o.SummaryZh, o.DescriptionZh, o.DescriptionEn,
+		if _, err := stmt.ExecContext(ctx, o.CatalogID, o.SrcHash, o.NameZh, o.SummaryZh, o.SummaryEn, o.DescriptionZh, o.DescriptionEn,
 			o.Topics, o.Departments, o.Industries, o.Life, o.Featured); err != nil {
 			return apperr.Wrap(apperr.CodeInternal, "SQLiteExtensionRepository.ReplaceCatalogOverlay insert "+o.CatalogID, err)
 		}
@@ -65,7 +65,7 @@ func (r *SQLiteExtensionRepository) GetCatalogOverlayMeta(ctx context.Context, k
 // ListCatalogOverlay 返回全部覆盖层行，按 catalog_id 索引（网关目录接口叠加用）。
 func (r *SQLiteExtensionRepository) ListCatalogOverlay(ctx context.Context) (map[string]types.ExtCatalogOverlayRow, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT catalog_id, src_hash, name_zh, summary_zh, description_zh, description_en, topics, departments, industries, life, featured, updated_at
+		`SELECT catalog_id, src_hash, name_zh, summary_zh, summary_en, description_zh, description_en, topics, departments, industries, life, featured, updated_at
 		FROM extension_catalog_overlay`)
 	if err != nil {
 		return nil, apperr.Wrap(apperr.CodeInternal, "SQLiteExtensionRepository.ListCatalogOverlay", err)
@@ -74,7 +74,7 @@ func (r *SQLiteExtensionRepository) ListCatalogOverlay(ctx context.Context) (map
 	out := map[string]types.ExtCatalogOverlayRow{}
 	for rows.Next() {
 		var o types.ExtCatalogOverlayRow
-		if err := rows.Scan(&o.CatalogID, &o.SrcHash, &o.NameZh, &o.SummaryZh, &o.DescriptionZh, &o.DescriptionEn,
+		if err := rows.Scan(&o.CatalogID, &o.SrcHash, &o.NameZh, &o.SummaryZh, &o.SummaryEn, &o.DescriptionZh, &o.DescriptionEn,
 			&o.Topics, &o.Departments, &o.Industries, &o.Life, &o.Featured, &o.UpdatedAt); err != nil {
 			return nil, apperr.Wrap(apperr.CodeInternal, "SQLiteExtensionRepository.ListCatalogOverlay scan", err)
 		}

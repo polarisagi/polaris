@@ -329,6 +329,14 @@ func (h *PluginHandler) fillManifestDerived(ctx context.Context, resp *pluginRes
 	if err := json.Unmarshal([]byte(resp.Manifest), &p.Spec); err != nil {
 		return
 	}
+	resp.Workbench, resp.Experts = p.Spec.Workbench, p.Spec.Experts
+	if p.Spec.UpstreamDigest != "" {
+		for _, diag := range p.Spec.Diagnostics {
+			if diag.Rule == "upstream.metadata" {
+				resp.ReleaseNote = diag.Message
+			}
+		}
+	}
 	if len(p.Spec.DefaultPrompts) > 0 {
 		resp.DefaultPrompts = p.Spec.DefaultPrompts
 	}

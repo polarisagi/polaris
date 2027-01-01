@@ -36,6 +36,9 @@ type npmVersion struct {
 // fetchNPM 从 npm 注册表取回包并解包（不执行任何生命周期脚本，不安装依赖——两家一致）。
 // version 接受精确版本、dist-tag 或 semver 范围；registry 须为无凭据、无查询/片段的 https 地址。
 func (f *SourceFetcher) fetchNPM(ctx context.Context, src pluginspec.PluginSource, destDir string) (Fetched, error) {
+	return f.fetchNPMChecked(ctx, src, destDir, "")
+}
+func (f *SourceFetcher) fetchNPMChecked(ctx context.Context, src pluginspec.PluginSource, destDir, integrity string) (Fetched, error) {
 	registry, err := npmRegistry(src.Registry)
 	if err != nil {
 		return Fetched{}, err
@@ -49,6 +52,9 @@ func (f *SourceFetcher) fetchNPM(ctx context.Context, src pluginspec.PluginSourc
 		return Fetched{}, apperr.Wrap(apperr.CodeNotFound, "marketplace: npm "+src.Package, err)
 	}
 	dist := doc.Versions[version].Dist
+	if integrity != "" && !matchesNPMRelease(version, src.Version, dist.Integrity, integrity, dist.Tarball) {
+		return Fetched{}, invalidSource("npm release does not match directory pin")
+	}
 	tgz, _, err := f.download(ctx, dist.Tarball, nil, "npm-*.tgz")
 	if err != nil {
 		return Fetched{}, err
@@ -62,6 +68,11 @@ func (f *SourceFetcher) fetchNPM(ctx context.Context, src pluginspec.PluginSourc
 		return Fetched{}, apperr.Wrap(apperr.CodeInternal, "marketplace: open tarball", err)
 	}
 	defer in.Close()
+	if integrity != "" {
+		if err := checkNPMArchive(in); err != nil {
+			return Fetched{}, err
+		}
+	}
 	// npm 包内容位于 package/ 前缀下；只提取普通文件（符号链接等一律跳过）。
 	mapper := func(name string) (string, bool) {
 		rel, ok := strings.CutPrefix(filepath.ToSlash(name), "package/")
@@ -159,4 +170,8 @@ func verifyIntegrity(path, integrity string) error {
 		return apperr.New(apperr.CodeInvalidInput, "marketplace: npm package integrity mismatch")
 	}
 	return nil
+}
+
+func matchesNPMRelease(version, want, actual, pin, tarball string) bool {
+	return version == want && actual == pin && strings.HasPrefix(tarball, defaultNPMRegistry+"/")
 }

@@ -35,7 +35,7 @@ type AgentFile struct {
 	Body            string         `json:"-"` // Claude 正文 / Codex developer_instructions
 }
 
-// loadAgents 默认 agents/（递归，子目录计入名称）；Claude 清单 agents 替换默认，且只接受 .md 文件。
+// loadAgents 默认 agents/（递归，子目录计入名称）；Claude 清单 agents 替换默认，接受角色文件。WorkBuddy 支持显式目录。
 func loadAgents(root string, docs []manifestDoc, ds *diagnostics) []AgentFile {
 	declared := docsWithField(docs, func(w manifestWire) json.RawMessage { return w.Agents })
 	if len(declared) == 0 {
@@ -44,7 +44,7 @@ func loadAgents(root string, docs []manifestDoc, ds *diagnostics) []AgentFile {
 			return nil
 		}
 		var out []AgentFile
-		for _, f := range markdownFilesUnder(dir, ds) {
+		for _, f := range agentFiles(dir, ds) {
 			out = appendAgent(out, f, commandName(dir, f), true, ds)
 		}
 		return out
@@ -53,7 +53,7 @@ func loadAgents(root string, docs []manifestDoc, ds *diagnostics) []AgentFile {
 	for _, doc := range declared {
 		paths, ok := rawPaths(doc.wire.Agents)
 		if !ok {
-			ds.errorf("agent", doc.path, RuleAgentShape, "agents must be a path or an array of .md paths")
+			ds.errorf("agent", doc.path, RuleAgentShape, "agents must be a path or an array of paths")
 			continue
 		}
 		for _, rel := range paths {
@@ -62,8 +62,16 @@ func loadAgents(root string, docs []manifestDoc, ds *diagnostics) []AgentFile {
 				ds.errorf("agent", doc.path, rule, "agents path %q: %v", rel, err)
 				continue
 			}
-			if !strings.EqualFold(filepath.Ext(abs), ".md") {
-				ds.errorf("agent", doc.path, RuleAgentShape, "agents entry %q must be a .md file (directories are not accepted)", rel)
+			if doc.format == FormatWorkBuddy {
+				if info, err := os.Stat(abs); err == nil && info.IsDir() {
+					for _, f := range markdownFilesUnder(abs, ds) {
+						out = appendAgent(out, f, commandName(abs, f), true, ds)
+					}
+					continue
+				}
+			}
+			if !strings.EqualFold(filepath.Ext(abs), ".md") && !strings.EqualFold(filepath.Ext(abs), ".toml") {
+				ds.errorf("agent", doc.path, RuleAgentShape, "agents entry %q must be a .md or .toml file", rel)
 				continue
 			}
 			out = appendAgent(out, abs, strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs)), true, ds)
@@ -73,6 +81,12 @@ func loadAgents(root string, docs []manifestDoc, ds *diagnostics) []AgentFile {
 }
 
 func appendAgent(out []AgentFile, file, defaultName string, inPlugin bool, ds *diagnostics) []AgentFile {
+	if strings.EqualFold(filepath.Base(file), "AGENTS.md") {
+		return out
+	}
+	if strings.EqualFold(filepath.Ext(file), ".toml") {
+		return appendCodexAgent(out, file, ds)
+	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		ds.errorf("agent", file, RuleAgentParse, "read failed: %v", err)
@@ -94,8 +108,24 @@ func appendAgent(out []AgentFile, file, defaultName string, inPlugin bool, ds *d
 		ds.errorf("agent", file, RuleAgentParse, "agent name %q is invalid", a.Name)
 		return out
 	}
+	if !validAgentFields(&a, ds) {
+		return out
+	}
 	a.applyClaudeAgentFields(inPlugin, ds)
 	return append(out, a)
+}
+
+func agentFiles(dir string, ds *diagnostics) []string {
+	files := markdownFilesUnder(dir, ds)
+	entries, err := os.ReadDir(dir)
+	if err == nil {
+		for _, e := range entries {
+			if e.Type().IsRegular() && strings.EqualFold(filepath.Ext(e.Name()), ".toml") {
+				files = append(files, filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	return files
 }
 
 func markdownFilesUnder(dir string, ds *diagnostics) []string {
@@ -108,7 +138,7 @@ func markdownFilesUnder(dir string, ds *diagnostics) []string {
 	for _, e := range entries {
 		full := filepath.Join(dir, e.Name())
 		switch {
-		case strings.HasPrefix(e.Name(), "."):
+		case !e.Type().IsRegular() && !e.IsDir(), strings.HasPrefix(e.Name(), "."):
 		case e.IsDir():
 			out = append(out, markdownFilesUnder(full, ds)...)
 		case strings.EqualFold(filepath.Ext(e.Name()), ".md"):
@@ -207,4 +237,35 @@ func hookDigest(events map[string]json.RawMessage) string {
 	canon, _ := json.Marshal(events) //nolint:errchkjson // RawMessage 映射编码不会失败
 	sum := sha256.Sum256(canon)
 	return hex.EncodeToString(sum[:])
+}
+
+// 禁止将错误类型的工具约束解析为空白授权。
+func validAgentFields(a *AgentFile, ds *diagnostics) bool {
+	for _, key := range []string{"tools", "disallowedTools"} {
+		value, present := a.Fields[key]
+		if !present {
+			continue
+		}
+		if _, ok := value.(string); ok {
+			continue
+		}
+		list, ok := value.([]any)
+		if !ok {
+			ds.errorf("agent", a.File, RuleAgentParse, "invalid %s", key)
+			return false
+		}
+		for _, v := range list {
+			if _, ok := v.(string); !ok {
+				ds.errorf("agent", a.File, RuleAgentParse, "invalid %s entry", key)
+				return false
+			}
+		}
+	}
+	if strings.TrimSpace(a.Body) == "" {
+		ds.warnf("agent", a.File, RuleAgentParse, "missing instructions: metadata only")
+	}
+	if a.Description == "" {
+		ds.warnf("agent", a.File, RuleAgentParse, "missing description")
+	}
+	return true
 }

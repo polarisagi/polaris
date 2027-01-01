@@ -378,3 +378,7 @@ func TestHandleCreateAndGetPluginTranslationTask(t *testing.T) {
 		t.Fatalf("expected 404 for different user query, got %d", wBob.Code)
 	}
 }
+
+func (m *mockDocExtensionRepo) GetUserDoc(_ context.Context, _, _ string) (*types.ExtUserDocRow, error) {
+	return nil, nil
+}

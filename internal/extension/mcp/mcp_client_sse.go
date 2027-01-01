@@ -48,6 +48,14 @@ func (c *MCPClient) connectSSE(ctx context.Context) error {
 
 	select {
 	case postURL := <-endpointCh:
+		if c.cfg.Upstream {
+			endpoint, parseErr := req.URL.Parse(postURL)
+			if parseErr != nil || endpoint.Scheme != "https" || endpoint.Host != req.URL.Host || endpoint.User != nil {
+				resp.Body.Close()
+				return apperr.New(apperr.CodeForbidden, "invalid SSE endpoint origin")
+			}
+			postURL = endpoint.String()
+		}
 		c.postURL = postURL
 		return nil
 	case <-time.After(10 * time.Second):

@@ -191,6 +191,9 @@ func NewMCPClient(cfg MCPClientConfig, httpClient network.SafeHTTPClient) *MCPCl
 	if !httpClient.IsSafe() {
 		panic("mcp_client: httpClient must be a valid network.SafeHTTPClient (XR-06)")
 	}
+	if cfg.Upstream {
+		httpClient = upstreamHTTP(httpClient)
+	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 30 * time.Second
 	}

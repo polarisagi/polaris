@@ -246,6 +246,23 @@ func (r *SQLiteExtensionRepository) ReplaceMarketplaceCatalog(ctx context.Contex
 	return syncedCount, nil
 }
 
+// UpsertCatalogEntry 单条写入或更新目录条目，保留同市场其余已持久条目不被覆盖。
+func (r *SQLiteExtensionRepository) UpsertCatalogEntry(ctx context.Context, row types.ExtCatalogRow) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO extension_catalog(id, marketplace_id, type, name, description, publisher, trust_tier, url, version, payload, updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET
+		marketplace_id=excluded.marketplace_id, type=excluded.type, name=excluded.name, description=excluded.description,
+		publisher=excluded.publisher, trust_tier=excluded.trust_tier, url=excluded.url, version=excluded.version,
+		payload=excluded.payload, updated_at=excluded.updated_at`,
+		row.ID, row.MarketplaceID, row.Type, row.Name, row.Description, row.Publisher, row.TrustTier, row.URL, row.Version, row.Payload, now)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeInternal, "SQLiteExtensionRepository.UpsertCatalogEntry", err)
+	}
+	return nil
+}
+
 func (r *SQLiteExtensionRepository) DeleteOrphanCatalogEntries(ctx context.Context, activeMarketplaceIDs []any) error {
 	if len(activeMarketplaceIDs) > 0 {
 		queryMarks := ""

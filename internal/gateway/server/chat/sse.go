@@ -62,6 +62,10 @@ func (s *ChatHandler) HandleAgentStream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if req.SkillPluginID != "" && !s.SlashRouter.matchesSkillPlugin(r.Context(), req.Input, req.SkillPluginID) {
+		httputil.RespondError(w, "skill unavailable or source changed", nil, http.StatusConflict)
+		return
+	}
 	if s.Orchestrator == nil {
 		flusher, ok := prepareSSE(w)
 		if !ok {

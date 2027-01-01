@@ -130,3 +130,17 @@ func TestSlashRouter_ForkSkillRunsInSubagent(t *testing.T) {
 		t.Fatalf("agent defaults to general-purpose: %q", subs.agent)
 	}
 }
+
+func TestSkillCommandSource(t *testing.T) {
+	r := newSkillRouter()
+	skills := []types.SkillMeta{{Name: "skill:p__s", DisplayName: "p:s", PluginID: "pl_a"}, {Name: "skill:q__s", DisplayName: "p:s", PluginID: "pl_b"}}
+	r.SetSkills(listSkillRegistry{skills: skills[:1]}, echoSkillExec{})
+	if !r.matchesSkillPlugin(t.Context(), "/p:s task", "pl_a") || r.matchesSkillPlugin(t.Context(), "/p:s task", "pl_b") {
+		t.Fatal("wrong command source")
+	}
+
+	r.SetSkills(listSkillRegistry{skills: skills}, echoSkillExec{})
+	if r.matchesSkillPlugin(t.Context(), "/p:s task", "pl_a") {
+		t.Fatal("ambiguous command accepted")
+	}
+}

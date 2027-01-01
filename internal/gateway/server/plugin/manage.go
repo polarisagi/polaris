@@ -12,6 +12,7 @@ import (
 
 	"github.com/polarisagi/polaris/internal/gateway/httputil"
 
+	"github.com/polarisagi/polaris/internal/extension/pluginspec"
 	"github.com/polarisagi/polaris/internal/protocol"
 	"github.com/polarisagi/polaris/pkg/apperr"
 	"github.com/polarisagi/polaris/pkg/concurrent"
@@ -45,6 +46,10 @@ type pluginMCPStatus struct {
 }
 
 type pluginResponse struct {
+	ReleaseNote string `json:"release_note,omitempty"`
+
+	Workbench *protocol.Workbench     `json:"workbench,omitempty"`
+	Experts   []protocol.PluginExpert `json:"experts,omitempty"`
 	pluginRow
 	MCPServers     []pluginMCPStatus `json:"mcp_servers"`
 	DefaultPrompts []string          `json:"defaultPrompts"`
@@ -196,12 +201,8 @@ func (h *PluginHandler) HandleUpdatePlugin(w http.ResponseWriter, r *http.Reques
 		newMCPPolicy = string(b)
 	}
 
-	// 依赖不满足不得启用（Claude：依赖缺失/停用/版本不符的插件不加载）。
-	if newEnabled == 1 && currentEnabled == 0 && h.Dependencies != nil {
-		if err := h.Dependencies.EnableBlocker(r.Context(), pluginID); err != nil {
-			httputil.RespondError(w, "", err, apperr.HTTPStatus(apperr.CodeOf(err)))
-			return
-		}
+	if newEnabled == 1 && currentEnabled == 0 && !h.allowPluginEnable(w, r, pluginID) {
+		return
 	}
 	if err := h.ExtRepo.UpdatePluginStatus(r.Context(), pluginID, newEnabled, newMCPPolicy, now); err != nil {
 		httputil.RespondError(w, "", err, http.StatusInternalServerError)
@@ -359,4 +360,56 @@ func (h *PluginHandler) pluginServerIDs(ctx context.Context, pluginID string, on
 		slog.Warn("plugin_manage: iterate plugin mcp servers failed", "plugin", pluginID, "err", err)
 	}
 	return ids
+}
+
+func (h *PluginHandler) checkUpstreamEnable(r *http.Request, id string, plug pluginspec.Plugin) error {
+	if h.InstallMgr == nil {
+		return apperr.New(apperr.CodeServiceUnavailable, "policy gate unavailable")
+	}
+	if err := h.InstallMgr.AuthorizeAction(r.Context(), requestPrincipal(r), "plugin:manage", id); err != nil {
+		return apperr.Wrap(apperr.CodeForbidden, "enable upstream", err)
+	}
+	digest, err := pluginspec.TreeDigest(plug.Root)
+	if err != nil || digest != plug.UpstreamDigest {
+		return apperr.New(apperr.CodeForbidden, "安装文件已变化，请重新核验")
+	}
+	if len(plug.UserConfig) == 0 {
+		return nil
+	}
+	resolver, ok := h.PluginConfig.(interface {
+		ResolveStrings(context.Context, string, string, bool) (map[string]string, []string, error)
+	})
+	if !ok {
+		return apperr.New(apperr.CodeServiceUnavailable, "configuration service unavailable")
+	}
+	_, missing, err := resolver.ResolveStrings(r.Context(), id, "", true)
+	if err != nil || len(missing) > 0 {
+		return apperr.New(apperr.CodeInvalidInput, "请先完成必填配置")
+	}
+	return nil
+}
+
+func (h *PluginHandler) allowPluginEnable(w http.ResponseWriter, r *http.Request, pluginID string) bool {
+	// 依赖不满足不得启用（Claude：依赖缺失/停用/版本不符的插件不加载）。
+	if h.Dependencies != nil {
+		if err := h.Dependencies.EnableBlocker(r.Context(), pluginID); err != nil {
+			httputil.RespondError(w, "", err, apperr.HTTPStatus(apperr.CodeOf(err)))
+			return false
+		}
+	}
+	if h.ExtRepo != nil {
+		manifest, loadErr := h.ExtRepo.GetPluginManifest(r.Context(), pluginID)
+		var plug pluginspec.Plugin
+		if loadErr != nil {
+			httputil.RespondError(w, "plugin manifest unavailable", loadErr, http.StatusConflict)
+			return false
+		}
+		if json.Unmarshal([]byte(manifest), &plug) == nil && plug.UpstreamDigest != "" {
+			if err := h.checkUpstreamEnable(r, pluginID, plug); err != nil {
+				httputil.RespondError(w, "", err, apperr.HTTPStatus(apperr.CodeOf(err)))
+				return false
+			}
+		}
+	}
+	return true
 }

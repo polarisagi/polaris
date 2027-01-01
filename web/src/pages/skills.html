@@ -14,7 +14,7 @@
       </div>
       <div class="flex gap-2">
         <button class="btn btn-ghost btn-sm border border-base-300 shadow-sm"
-                @click="$store.nav.navigate('plugins')"
+                @click="$store.nav.navigate('plugins', { section: 'plugin' })"
                 x-text="$store.i18n.t('skills_browse_plugins')"></button>
         <button class="btn btn-ghost btn-sm border border-base-300 shadow-sm"
                 @click="$store.skills.load()"
@@ -42,7 +42,7 @@
           x-text="$store.i18n.t('skills_empty_title')"></h3>
       <p class="text-sm mb-4" x-text="$store.i18n.t('skills_empty_hint')"></p>
       <button class="btn btn-primary btn-sm"
-              @click="$store.nav.navigate('plugins')"
+              @click="$store.nav.navigate('plugins', { section: 'plugin' })"
               x-text="$store.i18n.t('skills_browse_plugins')"></button>
     </div>
 

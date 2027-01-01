@@ -45,7 +45,7 @@ func getDummyServerWithInstallMgr(t *testing.T) *PluginHandler {
 
 func TestInternalInstallMCP(t *testing.T) {
 	h := getDummyServerWithInstallMgr(t)
-	_, err := h.internalInstallMCP(context.Background(), "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now", false)
+	_, err := h.internalInstallMCP(context.Background(), "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now", false, "")
 	if err == nil {
 		t.Errorf("expected error due to missing schema")
 	}
@@ -55,12 +55,12 @@ func TestInstallMCPExtension(t *testing.T) {
 	h := getDummyServerWithInstallMgr(t)
 	req := httptest.NewRequest("POST", "/install", nil)
 	w := httptest.NewRecorder()
-	h.installMCPExtension(w, req, "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now")
+	h.installMCPExtension(w, req, "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now", "")
 }
 
 func TestInternalInstallGeneric(t *testing.T) {
 	h := getDummyServerWithInstallMgr(t)
-	_, err := h.internalInstallGeneric(context.Background(), "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now", false)
+	_, err := h.internalInstallGeneric(context.Background(), "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now", false, "")
 	if err == nil {
 		t.Errorf("expected error due to missing schema")
 	}
@@ -70,7 +70,7 @@ func TestInstallGenericExtension(t *testing.T) {
 	h := getDummyServerWithInstallMgr(t)
 	req := httptest.NewRequest("POST", "/install", nil)
 	w := httptest.NewRecorder()
-	h.installGenericExtension(w, req, "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now")
+	h.installGenericExtension(w, req, "ext1", &protocol.RegistryEntry{}, protocol.PluginInstallRequest{}, "now", "")
 }
 
 func TestUpdateExtensionInstanceError(t *testing.T) {

@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Polaris upstream sources v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "entries"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "version": {"const": 2},
+    "entries": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]*$"},
+      "additionalProperties": {"$ref": "#/$defs/entry"}
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "mode"],
+      "properties": {
+        "kind": {"enum": ["plugin", "skill", "mcp"]},
+        "mode": {"enum": ["upstream", "local", "review"]},
+        "reason": {"enum": ["layout", "license", "source", "wrapper", "candidate", "unlocated"]},
+        "homepage": {"$ref": "#/$defs/url"},
+        "references": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"$ref": "#/$defs/url"}},
+        "availability": {"enum": ["AVAILABLE", "CREDENTIAL_REQUIRED"]},
+        "card": {"$ref": "#/$defs/card"},
+        "source": {}
+      },
+      "if": {"properties": {"kind": {"const": "mcp"}}},
+      "then": {"properties": {"source": {"$ref": "#/$defs/mcp"}}},
+      "else": {
+        "if": {"properties": {"kind": {"const": "skill"}}},
+        "then": {"properties": {"source": {"oneOf": [{"$ref": "#/$defs/git"}, {"$ref": "#/$defs/archive"}]}}},
+        "else": {"properties": {"source": {"$ref": "#/$defs/git"}}}
+      },
+      "oneOf": [
+        {"properties": {"mode": {"const": "upstream"}, "reason": false}, "required": ["source", "card"]},
+        {"properties": {"mode": {"const": "local"}, "source": false, "reason": {"enum": ["wrapper", "candidate", "unlocated"]}}, "required": ["reason"]},
+        {"properties": {"mode": {"const": "review"}, "reason": {"enum": ["layout", "license", "source"]}}, "required": ["reason"]}
+      ]
+    },
+    "url": {"type": "string", "pattern": "^https://[a-zA-Z0-9.-]+/[^?#\\\\\\s]*$|^https://[a-zA-Z0-9.-]+$"},
+    "card": {
+      "type": "object", "required": ["zh"], "additionalProperties": false,
+      "properties": {
+        "zh": {
+          "type": "object", "required": ["name", "summary"], "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "summary": {"type": "string", "minLength": 1}
+          }
+        },
+        "topic": {"$ref": "#/$defs/tags"},
+        "department": {"$ref": "#/$defs/tags"},
+        "industry": {"$ref": "#/$defs/tags"},
+        "life": {"$ref": "#/$defs/tags"}
+      }
+    },
+    "tags": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "archive": {
+      "type": "object", "required": ["type", "url"], "additionalProperties": false,
+      "properties": {
+        "type": {"const": "archive"},
+        "url": {"oneOf": [
+          {"type": "string", "pattern": "^https://clawhub[.]ai/api/v1/download[?]slug=[a-zA-Z0-9_-]+&owner=[a-zA-Z0-9_-]+&version=[0-9]+[.][0-9]+[.][0-9]+$"},
+          {"type": "string", "pattern": "^https://api[.]skillhub[.]cn/api/v1/download[?]slug=@[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+&version=[0-9]+[.][0-9]+[.][0-9]+$"}
+        ]},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "if": {"properties": {"url": {"pattern": "^https://api[.]skillhub[.]cn/"}}},
+      "then": {"required": ["sha256"]}
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "url", "path", "sha"],
+      "properties": {
+        "type": {"const": "git"},
+        "url": {"$ref": "#/$defs/url"},
+        "path": {"type": "string", "pattern": "^(?:\\.|(?!\\.{1,2}(?:/|$))[a-zA-Z0-9_.@+-]+(?:/(?!\\.{1,2}(?:/|$))[a-zA-Z0-9_.@+-]+)*)$"},
+        "sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "mcpServers"],
+      "properties": {
+        "type": {"const": "mcp"},
+        "mcpServers": {
+          "type": "object", "minProperties": 1, "maxProperties": 1,
+          "additionalProperties": {"oneOf": [{"$ref": "#/$defs/remote"}, {"$ref": "#/$defs/npm"}]}
+        },
+        "userConfig": {"type": "object", "additionalProperties": {"type": "object"}},
+        "integrity": {"type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"}
+      }
+    },
+    "remote": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "url"],
+      "properties": {
+        "type": {"enum": ["streamable-http", "sse"]},
+        "url": {"oneOf": [
+          {"$ref": "#/$defs/url"},
+          {"const": "https://mcp.lexiang-app.com/mcp?company_from=${user_config.company_code}&source=registry"}
+        ]},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "npm": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "command", "args"],
+      "properties": {
+        "type": {"const": "stdio"},
+        "command": {"const": "npx"},
+        "args": {
+          "type": "array", "minItems": 2,
+          "prefixItems": [{"const": "-y"}, {"type": "string", "pattern": "^(@[a-z0-9_.-]+/)?[a-z0-9][a-z0-9_.-]*@[0-9]+\\.[0-9]+\\.[0-9]+$"}],
+          "items": {"type": "string"}
+        },
+        "env": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    }
+  }
+}

@@ -52,7 +52,13 @@ func TestHandleCreateSessionPersistsExpertBinding(t *testing.T) {
 	}
 	resolver := &createSessionExpertResolver{}
 	h := &ChatHandler{PersistenceService: &ChatPersistenceService{ChatRepo: repo.NewSQLiteChatRepository(db)}, ExpertResolver: resolver}
-	r := httptest.NewRequest("POST", "/v1/sessions", bytes.NewBufferString(`{"title":"Research","agent_profile":"bundle:lead"}`))
+	wrong := httptest.NewRequest("POST", "/v1/sessions", bytes.NewBufferString(`{"agent_profile":"bundle:lead","expert_plugin_id":"pl_other","expert_id":"research"}`))
+	denied := httptest.NewRecorder()
+	h.HandleCreateSession(denied, wrong)
+	if denied.Code != 409 {
+		t.Fatalf("wrong source accepted: %d", denied.Code)
+	}
+	r := httptest.NewRequest("POST", "/v1/sessions", bytes.NewBufferString(`{"title":"Research","agent_profile":"bundle:lead","expert_plugin_id":"pl_bundle","expert_id":"research"}`))
 	w := httptest.NewRecorder()
 	h.HandleCreateSession(w, r)
 	if w.Code != 201 {

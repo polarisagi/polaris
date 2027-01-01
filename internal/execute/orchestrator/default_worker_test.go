@@ -574,8 +574,8 @@ func TestDefaultTaskWorker_SpawnTaskSpec_StructuredIntent(t *testing.T) {
 			if !prof.ReadOnly {
 				t.Error("expected ReadOnly=true")
 			}
-			if !prof.AllowDelegation {
-				t.Error("local subagents should default to AllowDelegation=true")
+			if prof.AllowDelegation {
+				t.Error("resolved member must retain delegation restrictions")
 			}
 			return
 		}
@@ -631,5 +631,19 @@ func TestDefaultTaskWorker_PeerDelegation_DisallowsDelegation(t *testing.T) {
 			t.Fatalf("peer task did not finish in time, status: %v", st)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestMemberRestrictionsSurviveDispatch(t *testing.T) {
+	p := &types.AgentProfileSpec{Name: "desk:reader", Source: "plugin:desk", Model: "fixed", Tools: []string{"read_file"}, ReadOnly: true}
+	worker := NewDefaultTaskWorker(nil, nil).WithSubagents(NewSubagentRunner(nil, mapProfileResolver{p.Name: p}, nil))
+	for _, name := range []string{"desk:missing", p.Name} {
+		if _, err := worker.buildDelegationProfile(t.Context(), name, &types.SpawnTaskSpec{Tools: []string{"run_command"}}); err == nil {
+			t.Fatalf("invalid delegation to %s", name)
+		}
+	}
+	got, err := worker.buildDelegationProfile(t.Context(), p.Name, &types.SpawnTaskSpec{Model: "other", Tools: []string{"read_file"}})
+	if err != nil || got.AllowDelegation || !got.ReadOnly || got.Model != "fixed" {
+		t.Fatalf("profile=%+v err=%v", got, err)
 	}
 }

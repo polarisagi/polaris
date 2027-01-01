@@ -69,7 +69,22 @@ func (h *PluginHandler) HandleUpgradePlugin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if installedVersion == catalogVersion {
+	pin := r.Header.Get("X-Polaris-Source-Pin")
+	rollback := r.URL.Query().Get("rollback") == "true"
+	var auto *bool
+	if v := r.URL.Query().Get("auto_update"); v != "" {
+		if (v != "true" && v != "false") || pin == "" {
+			httputil.RespondError(w, "source pin required", nil, http.StatusBadRequest)
+			return
+		}
+		enable := v == "true"
+		auto = &enable
+	}
+	if (rollback || pin != "") && extType != "plugin" {
+		httputil.RespondError(w, "旧来源需要迁移", nil, http.StatusConflict)
+		return
+	}
+	if installedVersion == catalogVersion && pin == "" && !rollback {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotModified)
 		_, _ = w.Write([]byte(`{"error": "already up to date"}`))
@@ -78,19 +93,29 @@ func (h *PluginHandler) HandleUpgradePlugin(w http.ResponseWriter, r *http.Reque
 
 	newVersion := catalogVersion
 
-	if extType == "skill" || extType == "plugin" {
+	pinned := pin != "" || rollback
+	onDisk := extType == "skill" || extType == "plugin"
+	if onDisk && h.Catalog == nil {
+		httputil.RespondError(w, "catalog installer not configured", nil, http.StatusServiceUnavailable)
+		return
+	}
+	if onDisk {
 		// 落盘类型：必须真正同步文件，否则不得推进 installed_version。先取回到暂存目录再替换，
 		// 失败时 install_path 保持原样（CatalogInstaller.Upgrade）。
-		if h.Catalog == nil {
-			httputil.RespondError(w, "catalog installer not configured", nil, http.StatusServiceUnavailable)
-			return
-		}
 		if upErr := h.Catalog.Upgrade(ctx, marketplace.CatalogInstallRequest{CatalogID: catalogID, ExtensionID: pluginID,
-			Principal: "user"}); upErr != nil {
-			h.updateExtensionInstanceError(ctx, pluginID, upErr.Error())
+			Principal: requestPrincipal(r), SourcePin: pin, Rollback: rollback, AutoUpdate: auto}); upErr != nil {
+			if !pinned {
+				h.updateExtensionInstanceError(ctx, pluginID, upErr.Error())
+			}
 			httputil.RespondError(w, "Plugin upgrade failed", upErr, apperr.HTTPStatus(apperr.CodeOf(upErr)))
 			return
 		}
+	}
+	if onDisk && pinned {
+		httputil.WriteJSON(w, map[string]any{"status": "updated", "plugin_id": pluginID})
+		return
+	}
+	if onDisk {
 		if err := h.DB.QueryRowContext(ctx, `SELECT installed_version FROM extension_instances WHERE id=?`, pluginID).Scan(&newVersion); err != nil {
 			httpErr := apperr.Wrap(apperr.CodeInternal, "HandleUpgradePlugin: read installed version", err)
 			httputil.RespondError(w, "Plugin upgrade completed but its version could not be read", httpErr, http.StatusInternalServerError)
@@ -109,6 +134,14 @@ func (h *PluginHandler) HandleUpgradePlugin(w http.ResponseWriter, r *http.Reque
 		}
 		httputil.RespondError(w, "Failed to update plugin version", nil, http.StatusInternalServerError)
 		return
+	}
+
+	if principal := authenticatedPrincipal(r); principal != "" {
+		sourceKey := "user"
+		if catRow, cErr := h.ExtRepo.GetCatalogEntry(ctx, catalogID); cErr == nil && catRow != nil && catRow.MarketplaceID != "" {
+			sourceKey = catRow.MarketplaceID
+		}
+		h.triggerAutoDraftForEntry(principal, sourceKey, catalogID)
 	}
 
 	httputil.WriteJSON(w, map[string]any{

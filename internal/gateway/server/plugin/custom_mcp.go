@@ -45,6 +45,7 @@ func (h *PluginHandler) HandleCreateMCP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	authCtx3 := authcontext.FromContext(r.Context())
+	authPrincipal3 := authenticatedPrincipal(r)
 	principal3 := authCtx3.UserID
 	if principal3 == "" {
 		principal3 = "user"
@@ -103,6 +104,7 @@ func (h *PluginHandler) HandleCreateMCP(w http.ResponseWriter, r *http.Request) 
 								slog.Warn("plugin_custom: custom mcp install via HITL failed", "id", extID, "err", err)
 							} else {
 								slog.Info("plugin_custom: custom mcp installed via HITL", "id", extID)
+								h.triggerAutoDraftForEntry(authPrincipal3, "user", extID)
 							}
 						}
 					}
@@ -164,6 +166,7 @@ func (h *PluginHandler) HandleCreateMCP(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 
+	h.triggerAutoDraftForEntry(authPrincipal3, "user", extID)
 	httputil.WriteJSONStatus(w, http.StatusCreated, map[string]any{
 		"id": extID, "mcp_id": mcpID, "name": req.Name, "type": "mcp",
 	})

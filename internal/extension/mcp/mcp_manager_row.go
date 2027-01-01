@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/polarisagi/polaris/internal/extension/pluginspec"
 	"github.com/polarisagi/polaris/internal/protocol"
+	"github.com/polarisagi/polaris/internal/security/network"
 	"github.com/polarisagi/polaris/pkg/apperr"
 	"github.com/polarisagi/polaris/pkg/types"
 )
@@ -107,6 +111,9 @@ func (m *MCPManager) ConfigFromRow(ctx context.Context, row types.MCPServerRow) 
 	if err != nil {
 		return cfg, apperr.Wrap(apperr.CodeOf(err), "mcp_manager.ConfigFromRow", err)
 	}
+	if vars.Upstream {
+		return expandUpstreamConfig(cfg, vars)
+	}
 	vars.HostEnv = allowedHostEnv()
 	if vars.StartupTimeout > 0 {
 		cfg.StartupTimeout = vars.StartupTimeout
@@ -166,4 +173,44 @@ func allowedHostEnv() map[string]string {
 		}
 	}
 	return out
+}
+
+// 只向声明的字段注入配置，查询值与 HTTP 头的编码规则不同。
+func expandUpstreamConfig(cfg MCPClientConfig, vars pluginspec.Vars) (MCPClientConfig, error) {
+	cfg.Upstream = true
+	query := pluginspec.Vars{UserConfig: maps.Clone(vars.UserConfig)}
+	for k, v := range query.UserConfig {
+		query.UserConfig[k] = url.QueryEscape(v)
+	}
+	var missing []string
+	cfg.URL, missing = query.Expand(cfg.URL)
+	if len(missing) > 0 {
+		return MCPClientConfig{}, apperr.New(apperr.CodeInvalidInput, "missing MCP query value")
+	}
+	for _, fields := range []map[string]string{cfg.Headers, cfg.Env} {
+		for k, tpl := range fields {
+			v, unresolved := vars.Expand(tpl)
+			if strings.ContainsAny(v, "\r\n\x00") {
+				return MCPClientConfig{}, apperr.New(apperr.CodeInvalidInput, "invalid MCP field")
+			}
+			if len(unresolved) > 0 || v == "" {
+				delete(fields, k)
+				continue
+			}
+			fields[k] = v
+		}
+	}
+	if cfg.Transport == MCPStdio {
+		cfg.WorkDir = vars.PluginRoot
+	}
+	return cfg, nil
+}
+
+// 自定义令牌头不在 net/http 的默认跨域剥离列表。
+func upstreamHTTP(h network.SafeHTTPClient) network.SafeHTTPClient {
+	client := *h.Client
+	client.Jar = nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	h.Client = &client
+	return h
 }

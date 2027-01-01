@@ -31,7 +31,11 @@ func GitFetchRevision(ctx context.Context, validator URLValidator, repoURL, ref,
 	}
 	target := firstNonEmptyStr(sha, ref, "HEAD")
 	var lastErr error
-	for _, url := range CandidateURLs(ctx, nil, repoURL) {
+	urls := []string{repoURL}
+	if sha == "" {
+		urls = CandidateURLs(ctx, nil, repoURL)
+	}
+	for _, url := range urls {
 		if lastErr = fetchInto(ctx, url, target, destDir); lastErr == nil {
 			break
 		}
@@ -54,7 +58,11 @@ func fetchInto(ctx context.Context, url, target, destDir string) error {
 		gitSafeArgs("-C", destDir, "checkout", "-q", "--force", "FETCH_HEAD"),
 	}
 	for i, args := range steps {
-		out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+		// 第三方仓库不能继承用户模板、过滤器、凭据助手或 URL 重写。
+		args = append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "init.templateDir=", "-c", "http.followRedirects=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"}, args...)
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1"}
+		out, err := cmd.CombinedOutput()
 		if err != nil && i != 1 { // remote remove 在首次初始化时必然失败，忽略
 			return apperr.Wrap(apperr.CodeInternal, "git "+strings.Join(args, " ")+": "+strings.TrimSpace(string(out)), err)
 		}

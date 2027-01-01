@@ -24,6 +24,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -280,7 +281,14 @@ func (w *DefaultTaskWorker) tryClaimAndExecute(ctx context.Context, taskID strin
 // execute 委派任务（agent_handoff:<name>）经 SubagentRunner 按角色执行；其余任务为一次性 headless 查询。
 // hook 的 session_id 取任务 Namespace：委派方未配置协同命名空间时即其 SessionID（agent_handoff.go）。
 func (w *DefaultTaskWorker) execute(ctx context.Context, snap *types.TaskSnapshot, prompt string, opts []types.HeadlessOption, spec *types.SpawnTaskSpec) (*types.AgentResult, error) {
+	if name, ok := strings.CutPrefix(snap.Type, handoffTypePrefix); ok && w.subagents == nil && strings.Contains(name, ":") {
+		return nil, apperr.New(apperr.CodeForbidden, "qualified agent requires resolver")
+	}
 	if name, ok := strings.CutPrefix(snap.Type, handoffTypePrefix); ok && w.subagents != nil {
+		profile, err := w.buildDelegationProfile(ctx, name, spec)
+		if err != nil {
+			return nil, err
+		}
 		req := SubagentRequest{
 			ParentSessionID: snap.Namespace,
 			AgentID:         snap.ID,
@@ -290,7 +298,7 @@ func (w *DefaultTaskWorker) execute(ctx context.Context, snap *types.TaskSnapsho
 			Entry:           SubagentEntryDelegation,
 			TaskID:          snap.ID,
 			InputTaint:      types.EffectiveTaskResultTaint(snap.IntentTaint),
-			Profile:         w.buildDelegationProfile(ctx, name, spec),
+			Profile:         profile,
 		}
 		out, err := w.subagents.RunWithTaint(ctx, req)
 		if err != nil {
@@ -318,40 +326,38 @@ func (w *DefaultTaskWorker) execute(ctx context.Context, snap *types.TaskSnapsho
 	return res, nil
 }
 
-func (w *DefaultTaskWorker) buildDelegationProfile(ctx context.Context, name string, spec *types.SpawnTaskSpec) *types.AgentProfileSpec {
-	if spec == nil {
-		return nil
-	}
-	specProfile := &types.AgentProfileSpec{
-		Name:            spec.Role,
-		Model:           spec.Model,
-		Thinking:        spec.Thinking,
-		ReadOnly:        spec.ReadOnly,
-		Tools:           spec.Tools,
-		AllowDelegation: true, // 本地子智能体默认允许再委派
-	}
-	if w.subagents == nil {
-		return specProfile
-	}
+func (w *DefaultTaskWorker) buildDelegationProfile(ctx context.Context, name string, spec *types.SpawnTaskSpec) (*types.AgentProfileSpec, error) {
 	p, err := w.subagents.resolve(ctx, name)
-	if err != nil || p == nil {
-		return specProfile
+	if err != nil {
+		return nil, err
+	}
+	if p == nil && strings.Contains(name, ":") {
+		return nil, apperr.New(apperr.CodeNotFound, "missing qualified agent profile")
+	}
+	if spec == nil {
+		return p, nil
+	}
+	if p == nil {
+		p = &types.AgentProfileSpec{Name: name, AllowDelegation: true}
 	}
 	cp := *p
-	if spec.Model != "" {
+	if cp.Model == "" {
 		cp.Model = spec.Model
 	}
-	if spec.Thinking != "" {
+	if cp.Thinking == "" {
 		cp.Thinking = spec.Thinking
 	}
-	if spec.ReadOnly {
-		cp.ReadOnly = true
-	}
+	cp.ReadOnly = cp.ReadOnly || spec.ReadOnly
+	// 派单可缩小成员工具范围，不能替换成员的权限边界。
 	if len(spec.Tools) > 0 {
+		for _, tool := range spec.Tools {
+			if len(cp.Tools) > 0 && !slices.Contains(cp.Tools, tool) {
+				return nil, apperr.New(apperr.CodeForbidden, "spawn tools exceed agent profile")
+			}
+		}
 		cp.Tools = spec.Tools
 	}
-	cp.AllowDelegation = true
-	return &cp
+	return &cp, nil
 }
 
 func (w *DefaultTaskWorker) failTask(taskID, msg string) {

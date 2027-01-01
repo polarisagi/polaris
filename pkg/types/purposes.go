@@ -45,11 +45,12 @@ const (
 	PurposeLAMResolveAction      = "lam_resolve_action"
 
 	// ── 扩展 ──
-	PurposeSkillCreate  = "skill_create"
-	PurposePluginCreate = "plugin_create"
-	PurposeDocTranslate = "doc_translate"
-	PurposeMCPSampling  = "mcp_sampling"
-	PurposeHookPrompt   = "hook_prompt"
+	PurposeSkillCreate   = "skill_create"
+	PurposePluginCreate  = "plugin_create"
+	PurposeDocTranslate  = "doc_translate"
+	PurposeCatalogEnrich = "catalog_enrich"
+	PurposeMCPSampling   = "mcp_sampling"
+	PurposeHookPrompt    = "hook_prompt"
 
 	// ── 安全 / 判官 ──
 	PurposeFactualityJudge = "factuality_judge"

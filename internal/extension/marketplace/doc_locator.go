@@ -329,7 +329,7 @@ func (l *DocLocator) readFromLocalDir(dir, catalogID string, builtin bool) *Loca
 	return &LocatedSource{
 		Content:  string(content),
 		SHA256:   hash,
-		Locale:   localeFromDocPath(targetPath),
+		Locale:   detectDocLocale(targetPath, string(content)),
 		ZhPath:   zhPath,
 		ZhBytes:  zhBytes,
 		ZhSHA256: zhHash,
@@ -414,7 +414,7 @@ func (l *DocLocator) readPluginCatalogDoc(entry *types.ExtCatalogRow, regEntry p
 	return &LocatedSource{
 		Content:  string(content),
 		SHA256:   hash,
-		Locale:   localeFromDocPath(targetDoc),
+		Locale:   detectDocLocale(targetDoc, string(content)),
 		ZhPath:   zhPath,
 		ZhBytes:  zhBytes,
 		ZhSHA256: zhHash,
@@ -499,7 +499,7 @@ func (l *DocLocator) readSkillCatalogDoc(entry *types.ExtCatalogRow, regEntry pr
 	return &LocatedSource{
 		Content:  string(content),
 		SHA256:   hash,
-		Locale:   "en",
+		Locale:   detectDocLocale(skillPath, string(content)),
 		ZhPath:   zhPath,
 		ZhBytes:  zhBytes,
 		ZhSHA256: zhHash,
@@ -517,17 +517,6 @@ func (l *DocLocator) readSkillCatalogDoc(entry *types.ExtCatalogRow, regEntry pr
 	}
 }
 
-func localeFromDocPath(path string) string {
-	name := strings.ToLower(filepath.Base(path))
-	if name == "readme.en.md" || name == "readme_en.md" {
-		return "en"
-	}
-	if strings.Contains(name, ".zh-") || strings.Contains(name, "_zh-") || strings.Contains(name, ".zh.") || strings.Contains(name, "_zh.") {
-		return "zh-CN"
-	}
-	return "en"
-}
-
 // ResolveDocumentation 按 CONTRACT 解析文档。只读操作，不触发 LLM。
 func (l *DocLocator) ResolveDocumentation(ctx context.Context, catalogID, requestedLocale, principalID string) (*DocumentationResponse, error) {
 	ctx, span := otel.Tracer("doc_locator").Start(ctx, "DocLocator.ResolveDocumentation")
@@ -542,8 +531,14 @@ func (l *DocLocator) ResolveDocumentation(ctx context.Context, catalogID, reques
 		return nil, err
 	}
 
-	// 无源文档直接返回 missing
+	// 无源文档时，检查集中索引中是否存在 source.kind=reference 的受控参考说明；仍无则返回 missing。
 	if src == nil {
+		if resp := l.resolveUserAdoptedZh(ctx, catalogID, requestedLocale, principalID, nil); resp != nil {
+			return resp, nil
+		}
+		if refResp := l.resolveCentralReference(ctx, catalogID, requestedLocale); refResp != nil {
+			return refResp, nil
+		}
 		reason := "no_source_document"
 		metrics.RecordExtensionDocRequest(ctx, "missing", "missing", requestedLocale)
 		return &DocumentationResponse{
@@ -589,6 +584,9 @@ func (l *DocLocator) ResolveDocumentation(ctx context.Context, catalogID, reques
 		}, nil
 	}
 
+	if resp := l.resolveUserAdoptedZh(ctx, catalogID, requestedLocale, principalID, src); resp != nil {
+		return resp, nil
+	}
 	if resp := l.resolveBundledZh(ctx, catalogID, requestedLocale, src); resp != nil {
 		return resp, nil
 	}

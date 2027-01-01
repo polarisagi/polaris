@@ -44,6 +44,15 @@ func FindMCPConfig(dir string) (string, error) {
 }
 
 type RegistryEntry struct {
+	Delisted        bool            `json:"delisted,omitempty" yaml:"-"`
+	AutoUpdate      bool            `json:"auto_update,omitempty" yaml:"-"`
+	CanRollback     bool            `json:"can_rollback,omitempty" yaml:"-"`
+	InstalledSource json.RawMessage `json:"installed_source,omitempty" yaml:"-"`
+
+	Upstream     json.RawMessage `json:"upstream,omitempty" yaml:"-"`
+	SourcePin    string          `json:"source_pin,omitempty" yaml:"-"`
+	InstalledPin string          `json:"installed_pin,omitempty" yaml:"-"`
+
 	// ID 全局唯一 slug，格式："{publisher}/{name}" 或 "mcp/{name}"
 	ID        string `json:"id" yaml:"id"`
 	Publisher string `json:"publisher" yaml:"publisher"`
@@ -52,8 +61,10 @@ type RegistryEntry struct {
 	TrustTier int    `json:"trust_tier" yaml:"trust_tier"`
 
 	// MarketplaceID 来源市场 ID（关联得出，不依赖 publisher 单独判断）
-	MarketplaceID string `json:"marketplace_id,omitempty" yaml:"marketplace_id,omitempty"`
-	// BrowseKinds 浏览用途类别 ("plugin" | "connector" | "skill")
+	MarketplaceID string         `json:"marketplace_id,omitempty" yaml:"marketplace_id,omitempty"`
+	Workbench     *Workbench     `json:"workbench,omitempty" yaml:"-"`
+	Experts       []PluginExpert `json:"experts,omitempty" yaml:"-"`
+	// 浏览分类独立于安装类型。
 	BrowseKinds []string `json:"browse_kinds,omitempty" yaml:"browse_kinds,omitempty"`
 
 	Name        string            `json:"name" yaml:"name"`
@@ -81,6 +92,8 @@ type RegistryEntry struct {
 	// 运行时叠加：本地已安装的版本标识
 	InstalledVersion string `json:"installed_version,omitempty" yaml:"-"`
 	// 运行时叠加：已安装实例 ID（原地升级接口用）与是否有新版本（目录版本 ≠ 已装版本，已装版本未知亦算）
+	InstallStatus   string `json:"install_status,omitempty" yaml:"-"`
+	InstallError    string `json:"install_error,omitempty" yaml:"-"`
 	InstanceID      string `json:"instance_id,omitempty" yaml:"-"`
 	UpdateAvailable bool   `json:"update_available,omitempty" yaml:"-"`
 	// 运行时叠加：所属市场的排序权重（用于列表展示）
@@ -102,15 +115,19 @@ type RegistryEntry struct {
 	ConflictInstanceIDs []string `json:"conflict_instance_ids,omitempty" yaml:"-"`
 
 	// ── 目录覆盖层（ADR-0123）：网关读目录时按 catalog_id 运行时叠加，不进 payload ──────────
-	// NameZh / SummaryZh / DescriptionZh 中文名称、一句话摘要、中文说明（可空）。
+	// NameZh / SummaryZh / SummaryEn 中文名称与双语一句话短摘要（可空）；DescriptionZh 仅兼容保留，不再由目录接口下发。
 	NameZh        string `json:"name_zh,omitempty" yaml:"-"`
 	SummaryZh     string `json:"summary_zh,omitempty" yaml:"-"`
+	SummaryEn     string `json:"summary_en,omitempty" yaml:"-"`
 	DescriptionZh string `json:"description_zh,omitempty" yaml:"-"`
 	// Topics / Departments / Industries / Life 四维分类取值 ID（词表见目录接口返回的 taxonomy）。
 	Topics      []string `json:"topics,omitempty" yaml:"-"`
 	Departments []string `json:"departments,omitempty" yaml:"-"`
 	Industries  []string `json:"industries,omitempty" yaml:"-"`
 	Life        []string `json:"life,omitempty" yaml:"-"`
+	// PurposesCleared 用户主动清空了该条目的分类：前端与业务层须跳过标签、规则与 AI 自动回填，
+	// 标签仍保留用于搜索。未设置（false）与清空（true）必须可区分。
+	PurposesCleared bool `json:"purposes_cleared,omitempty" yaml:"-"`
 	// Featured 精选权重，越大越靠前；0 = 非精选。
 	Featured int `json:"featured,omitempty" yaml:"-"`
 	// I18nStale 上游文本已变而中文尚未重新生成：前端应以英文原文为主。
@@ -144,6 +161,9 @@ type PluginInstallRequest struct {
 	Env     map[string]string `json:"env,omitempty"`
 	URL     string            `json:"url,omitempty"`
 	Timeout int               `json:"timeout,omitempty"`
+	// ExpectedVersion / ExpectedPin 供按需外部注册表安装时复核所见版本与内容指纹，防搜索后漂移。
+	ExpectedVersion string `json:"expected_version,omitempty"`
+	ExpectedPin     string `json:"expected_pin,omitempty"`
 }
 
 // ExtensionInstallRequest 描述一个扩展安装的请求。
@@ -166,4 +186,58 @@ type ExtensionInstallRequest struct {
 	MarketplaceEntry json.RawMessage
 	ComponentPolicy  string
 	SkillNamespace   string
+}
+
+type PluginExpert struct {
+	Aliases      []string            `json:"aliases,omitempty"`
+	Profession   map[string]string   `json:"profession,omitempty"`
+	Avatar       string              `json:"avatar,omitempty"`
+	ID           string              `json:"id"`
+	Type         string              `json:"type"`
+	EntryAgent   string              `json:"entryAgent"`
+	DisplayName  map[string]string   `json:"displayName"`
+	Description  map[string]string   `json:"description"`
+	QuickPrompts []map[string]string `json:"quickPrompts,omitempty"`
+	Members      []string            `json:"members,omitempty"`
+	Greeting     map[string]string   `json:"greeting,omitempty"`
+}
+
+type WorkbenchResource struct {
+	Type   string `json:"type"`
+	ID     string `json:"id"`
+	Source string `json:"source"`
+}
+
+type WorkbenchCall struct {
+	Server    string         `json:"server"`
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+type Workbench struct {
+	Icon         string              `json:"icon,omitempty"`
+	Servers      []string            `json:"servers,omitempty"`
+	StartupCalls []WorkbenchCall     `json:"startup_calls,omitempty"`
+	Mode         string              `json:"mode,omitempty"`
+	Theme        string              `json:"theme,omitempty"`
+	HomeHTML     string              `json:"home_html,omitempty"`
+	Resources    []WorkbenchResource `json:"resources,omitempty"`
+	Limitations  []string            `json:"limitations,omitempty"`
+	Version      int                 `json:"version"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description"`
+	Greeting     string              `json:"greeting"`
+	Context      string              `json:"context"`
+	Tasks        []WorkbenchTask     `json:"tasks"`
+}
+type WorkbenchTask struct {
+	Icon      string          `json:"icon,omitempty"`
+	Tool      *WorkbenchCall  `json:"tool,omitempty"`
+	Scope     string          `json:"scope,omitempty"`
+	Link      string          `json:"link,omitempty"`
+	Questions []WorkbenchTask `json:"questions,omitempty"`
+	Title     string          `json:"title"`
+	Prompt    string          `json:"prompt"`
+	Target    string          `json:"target"`
+	Invalid   bool            `json:"invalid,omitempty"`
 }

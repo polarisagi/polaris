@@ -50,22 +50,23 @@ type Marketplace struct {
 // MarketplaceEntry 市场中的一个插件条目。Manifest 为条目原文（条目可承载全部 plugin.json 字段，
 // 安装时经 LoadOptions.Entry 与插件自身清单按 strict 规则组合）。
 type MarketplaceEntry struct {
-	Name           string            `json:"name"`
-	DisplayName    string            `json:"display_name,omitempty"`
-	Description    string            `json:"description,omitempty"`
-	Version        string            `json:"version,omitempty"`
-	Category       string            `json:"category,omitempty"`
-	Tags           []string          `json:"tags,omitempty"`
-	Keywords       []string          `json:"keywords,omitempty"`
-	Author         *Author           `json:"author,omitempty"`
-	Homepage       string            `json:"homepage,omitempty"`
-	Source         PluginSource      `json:"source"`
-	Strict         bool              `json:"strict"`
-	DefaultEnabled *bool             `json:"default_enabled,omitempty"`
-	Dependencies   []Dependency      `json:"dependencies,omitempty"`
-	Policy         *CodexPolicy      `json:"policy,omitempty"`
-	Headers        map[string]string `json:"headers,omitempty"`
-	Manifest       json.RawMessage   `json:"manifest,omitempty"`
+	ExpertAliases  map[string][]string `json:"expert_aliases,omitempty"`
+	Name           string              `json:"name"`
+	DisplayName    string              `json:"display_name,omitempty"`
+	Description    string              `json:"description,omitempty"`
+	Version        string              `json:"version,omitempty"`
+	Category       string              `json:"category,omitempty"`
+	Tags           []string            `json:"tags,omitempty"`
+	Keywords       []string            `json:"keywords,omitempty"`
+	Author         *Author             `json:"author,omitempty"`
+	Homepage       string              `json:"homepage,omitempty"`
+	Source         PluginSource        `json:"source"`
+	Strict         bool                `json:"strict"`
+	DefaultEnabled *bool               `json:"default_enabled,omitempty"`
+	Dependencies   []Dependency        `json:"dependencies,omitempty"`
+	Policy         *CodexPolicy        `json:"policy,omitempty"`
+	Headers        map[string]string   `json:"headers,omitempty"`
+	Manifest       json.RawMessage     `json:"manifest,omitempty"`
 }
 
 // CodexPolicy Codex 条目安装策略。

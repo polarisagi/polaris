@@ -293,7 +293,6 @@ Alpine.data('chatInput', () => ({
 
   manageExtensions(section = 'plugin') {
     this.closePlus()
-    Alpine.store('plugins')?.setSection(section)
     Alpine.store('nav')?.navigate('plugins', { section })
   },
 
@@ -471,7 +470,7 @@ Alpine.data('chatInput', () => ({
     Alpine.store('chat').submit('/compact')
   },
 
-  submit() {
+  async submit() {
     if (Alpine.store('chat').isUploading || this.folderUploading) {
       Alpine.store('toast')?.show('warning', Alpine.store('i18n')?.t('folder_upload_uploading'))
       return
@@ -479,7 +478,11 @@ Alpine.data('chatInput', () => ({
     const v = this.input.trim()
     const hasAttachments = Alpine.store('chat').attachments.length > 0
     if (!v && !hasAttachments || Alpine.store('chat').isActive) return
-    Alpine.store('chat').submit(v)
+    const desk = Alpine.store('workbench')
+    if (desk?.active && !await desk.validate(v)) return
+    const wb = desk?.active?.row.workbench
+    const context = wb?.mode && !desk.active.selected && !v.startsWith('/') && wb.context
+    Alpine.store('chat').submit(context ? Alpine.store('i18n').t('wb_context') + context + '\n\n' + v : v)
     this.input = ''
     this.rows = 1
   },

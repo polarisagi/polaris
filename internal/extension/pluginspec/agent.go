@@ -10,7 +10,7 @@ import (
 )
 
 // 子 Agent 定义的两种标准格式（ADR-0103 决策三）：Claude agents/*.md（YAML frontmatter + 正文
-// 即系统提示）与 Codex agents/*.toml（developer_instructions）。插件内只有 Claude 格式；
+// 即系统提示）与 Codex agents/*.toml（developer_instructions）。插件内与用户目录均可声明；
 // 用户/项目 agents 目录两种格式并存。
 const (
 	AgentFormatClaude = "claude"
@@ -68,7 +68,7 @@ func normalizeAgentModel(raw string) string {
 func ParseAgentFile(file, defaultName string, inPlugin bool) (AgentFile, []Diagnostic, bool) {
 	var ds diagnostics
 	out := appendAgent(nil, file, defaultName, inPlugin, &ds)
-	if len(out) == 0 {
+	if len(out) == 0 || strings.TrimSpace(out[0].Body) == "" {
 		return AgentFile{}, ds, false
 	}
 	return out[0], ds, true
@@ -77,6 +77,21 @@ func ParseAgentFile(file, defaultName string, inPlugin bool) (AgentFile, []Diagn
 // ListAgentDir 读取用户/项目 agents 目录：*.md（Claude）与 *.toml（Codex）。同名时 .md 优先
 // 并记录告警；子目录不递归（两家的用户级 agents 目录均为平铺）。
 func ListAgentDir(dir string) ([]AgentFile, []Diagnostic) {
+	return ListScopedAgents(dir, "")
+}
+
+func agentCandidate(e os.DirEntry) bool {
+	return e.Type().IsRegular() && !strings.HasPrefix(e.Name(), ".")
+}
+func acceptAgentFormat(scope, format string) bool      { return scope == "" || scope == format }
+func regularAgentDir(info os.FileInfo, err error) bool { return err == nil && info.IsDir() }
+
+// ListScopedAgents 限制第三方原生目录只读取对应格式。
+func ListScopedAgents(dir, format string) ([]AgentFile, []Diagnostic) {
+	info, err := os.Lstat(dir)
+	if !regularAgentDir(info, err) {
+		return nil, nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, nil // 目录不存在是常态
@@ -84,18 +99,27 @@ func ListAgentDir(dir string) ([]AgentFile, []Diagnostic) {
 	var ds diagnostics
 	byName := map[string]AgentFile{}
 	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if !agentCandidate(e) {
 			continue
 		}
 		file := filepath.Join(dir, e.Name())
 		var parsed []AgentFile
 		switch strings.ToLower(filepath.Ext(e.Name())) {
 		case ".md":
+			if !acceptAgentFormat(format, AgentFormatClaude) {
+				continue
+			}
 			parsed = appendAgent(nil, file, strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())), false, &ds)
 		case ".toml":
+			if !acceptAgentFormat(format, AgentFormatCodex) {
+				continue
+			}
 			parsed = appendCodexAgent(nil, file, &ds)
 		}
 		for _, a := range parsed {
+			if strings.TrimSpace(a.Body) == "" {
+				continue
+			}
 			keep, drop := a, AgentFile{}
 			if prev, dup := byName[a.Name]; dup {
 				keep, drop = prev, a

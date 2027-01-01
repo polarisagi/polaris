@@ -321,6 +321,9 @@ func MakeExtensionInstallFn(extRepo protocol.ExtensionRepository, client *market
 			return nil, apperr.New(apperr.CodeInternal, fmt.Sprintf("install_extension: exact package %q not found", args.ID))
 		}
 
+		if len(target.Upstream) > 0 {
+			return nil, apperr.New(apperr.CodeForbidden, "请在市场核对固定来源并批准安装")
+		}
 		// Security Gate check before installing
 		if installMgr == nil {
 			return nil, apperr.New(apperr.CodeInternal, "install_extension: security manager not initialized, refusing to install (fail-closed)")

@@ -122,6 +122,10 @@ func (a *Agent) SpawnAgents(ctx context.Context, args types.SpawnAgentsArgs) ([]
 	var postedIDs []string
 	for i, task := range args.Tasks {
 		role := roles[i]
+		task.Role = role
+		if parent := a.agentProfile(); parent != nil {
+			task.ReadOnly = task.ReadOnly || parent.ReadOnly
+		}
 
 		// 未指定模型时，继承父智能体当前生效的模型（Codex 语义）
 		model := strings.TrimSpace(task.Model)

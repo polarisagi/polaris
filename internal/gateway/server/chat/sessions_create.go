@@ -84,9 +84,11 @@ func (h *ChatHandler) HandleCreateSession(w http.ResponseWriter, r *http.Request
 }
 
 type createSessionRequest struct {
-	Title        string `json:"title"`
-	ProjectID    string `json:"project_id"`
-	AgentProfile string `json:"agent_profile"`
+	ExpertPluginID string `json:"expert_plugin_id"`
+	ExpertID       string `json:"expert_id"`
+	Title          string `json:"title"`
+	ProjectID      string `json:"project_id"`
+	AgentProfile   string `json:"agent_profile"`
 }
 
 func decodeCreateSessionRequest(body io.Reader) (createSessionRequest, error) {
@@ -105,6 +107,11 @@ func decodeCreateSessionRequest(body io.Reader) (createSessionRequest, error) {
 }
 
 func validCreateSessionRequest(req createSessionRequest) bool {
+	if req.ExpertID != "" || req.ExpertPluginID != "" {
+		if req.AgentProfile == "" || req.ExpertID == "" || req.ExpertPluginID == "" {
+			return false
+		}
+	}
 	return len(req.Title) <= 300 && len(req.ProjectID) <= 128 && len(req.AgentProfile) <= 256
 }
 
@@ -122,6 +129,9 @@ func (h *ChatHandler) newSessionBinding(ctx context.Context, req createSessionRe
 	resolved, expert, err := h.ExpertResolver.ResolveNamedExpert(ctx, req.AgentProfile)
 	if err != nil {
 		return row, apperr.Wrap(apperr.CodeOf(err), "resolve expert for session", err)
+	}
+	if req.ExpertID != "" && (expert.PluginID != req.ExpertPluginID || expert.ID != req.ExpertID) {
+		return row, apperr.New(apperr.CodeConflict, "expert binding changed")
 	}
 	profileJSON, err := json.Marshal(resolved)
 	if err != nil {

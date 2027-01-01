@@ -48,8 +48,9 @@ type Server struct {
 	// （原 bootstrap 包的 RootContext 机制已删除，ADR-0112 决策八 #1）。withMiddleware 内
 	// 长驻的 RateLimitManager/AuthManager 清理协程必须锚定在这个真根 context
 	// 上才能在进程收到 SIGINT/SIGTERM 时真正退出，而不是永久驻留。
-	rootCtx context.Context
-	addr    string
+	marketplaceCancel context.CancelFunc
+	rootCtx           context.Context
+	addr              string
 	// boundAddr 是监听器实际绑定的地址（addr 端口为 0 时二者不同）。
 	// 仅 Start() 内写入，调用方在 Start() 返回后读，无并发窗口。
 	boundAddr string
@@ -614,6 +615,9 @@ func (s *Server) SetInferenceRouter(router protocol.ProviderRouter) {
 	}
 	if s.pluginHandler != nil && s.pluginHandler.DocTranslations != nil && router != nil {
 		s.pluginHandler.DocTranslations.SetProvider(router)
+	}
+	if s.pluginHandler != nil && s.pluginHandler.CustomEnrichment != nil && router != nil {
+		s.pluginHandler.CustomEnrichment.SetProvider(router)
 	}
 }
 

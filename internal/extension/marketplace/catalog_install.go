@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	semver "github.com/Masterminds/semver/v3"
 
@@ -21,6 +22,7 @@ import (
 // 依赖在同一市场按名称解析；跨市场依赖受根市场 allowCrossMarketplaceDependenciesOn 约束；带版本
 // 范围的依赖按 "<name>--v<version>" git 标签取满足范围的最高版本（Claude plugin dependencies）。
 type CatalogInstaller struct {
+	pending sync.Map
 	mgr     *Manager
 	extRepo protocol.ExtensionRepository
 	fetcher *SourceFetcher
@@ -34,6 +36,9 @@ func NewCatalogInstaller(mgr *Manager, extRepo protocol.ExtensionRepository, fet
 
 // CatalogInstallRequest 一次目录安装。ExtensionID 为空时生成。
 type CatalogInstallRequest struct {
+	AutoUpdate  *bool
+	SourcePin   string
+	Rollback    bool
 	CatalogID   string
 	ExtensionID string
 	Principal   string
@@ -63,6 +68,12 @@ func (c *CatalogInstaller) Install(ctx context.Context, req CatalogInstallReques
 	}
 	if err := c.rejectDuplicateAliasInstall(ctx, row.ID, req.ExtensionID); err != nil {
 		return "", err
+	}
+	if len(payload.Upstream) > 0 {
+		return c.installUpstream(ctx, req, payload, false)
+	}
+	if req.SourcePin != "" {
+		return "", invalidSource("catalog source changed")
 	}
 	return c.install(ctx, ic, row, payload, "", req.ExtensionID)
 }
@@ -170,6 +181,9 @@ func (c *CatalogInstaller) rejectDuplicateAliasInstall(ctx context.Context, cata
 func (c *CatalogInstaller) install(ctx context.Context, ic *installCtx, row *types.ExtCatalogRow, payload protocol.RegistryEntry,
 	constraint, extID string,
 ) (string, error) {
+	if len(payload.Upstream) > 0 {
+		return "", invalidSource("upstream dependencies require separate approval")
+	}
 	identity := CatalogIdentity(row.ID)
 	if extID == "" {
 		extID = InstanceID(payload.Name, identity)
@@ -259,6 +273,22 @@ func (c *CatalogInstaller) Upgrade(ctx context.Context, req CatalogInstallReques
 	}
 	if err := c.rejectDuplicateAliasInstall(ctx, row.ID, req.ExtensionID); err != nil {
 		return err
+	}
+	if len(payload.Upstream) > 0 {
+		_, err := c.installUpstream(ctx, req, payload, true)
+		return err
+	}
+	if req.Rollback || req.SourcePin != "" {
+		return invalidSource("catalog source changed")
+	}
+	if row.MarketplaceID == officialID {
+		inst, err := c.extRepo.GetInstance(ctx, req.ExtensionID)
+		if err != nil {
+			return upstreamError(err)
+		}
+		if inst != nil && strings.Contains(inst.Config, `"upstream_entry":`) {
+			return invalidSource("upstream changed to local package")
+		}
 	}
 	return c.upgradeTo(ctx, ic, row, payload, "", req.ExtensionID)
 }

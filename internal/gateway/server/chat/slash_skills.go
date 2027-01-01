@@ -23,6 +23,7 @@ func (r *SlashCommandRouter) SetSkills(reg protocol.SkillRegistry, exec protocol
 
 // UserSkillCommand 用户可调用技能的命令视图（供前端补全）。
 type UserSkillCommand struct {
+	PluginID     string `json:"plugin_id,omitempty"`
 	Command      string `json:"command"` // "/plugin:skill"
 	Description  string `json:"description"`
 	ArgumentHint string `json:"argument_hint,omitempty"`
@@ -53,7 +54,7 @@ func (r *SlashCommandRouter) ListUserSkillCommands(ctx context.Context) []UserSk
 				slog.Warn("slash: corrupt skill spec", "skill", sk.Name, "err", err)
 			}
 		}
-		out = append(out, UserSkillCommand{Command: "/" + skillCommandName(sk), Description: sk.Description,
+		out = append(out, UserSkillCommand{PluginID: sk.PluginID, Command: "/" + skillCommandName(sk), Description: sk.Description,
 			ArgumentHint: spec.ArgumentHint, Kind: sk.Kind})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Command < out[j].Command })
@@ -137,19 +138,27 @@ func (r *SlashCommandRouter) findUserSkill(ctx context.Context, name string) *ty
 		return nil
 	}
 	name = strings.ToLower(name)
+	var exact *types.SkillMeta
 	var bare []types.SkillMeta
 	for i := range skills {
 		sk := skills[i]
-		if sk.DisableUserInvocation {
+		if sk.DisableUserInvocation || sk.Deprecated {
 			continue
 		}
 		full := strings.ToLower(skillCommandName(sk))
 		if full == name {
-			return &skills[i]
+			if exact != nil {
+				return nil
+			}
+			exact = &skills[i]
+			continue
 		}
 		if i := strings.LastIndex(full, ":"); i >= 0 && full[i+1:] == name {
 			bare = append(bare, sk)
 		}
+	}
+	if exact != nil {
+		return exact
 	}
 	if len(bare) == 1 {
 		return &bare[0]
@@ -175,4 +184,17 @@ func (h *ChatHandler) HandleListSkillCommands(w http.ResponseWriter, r *http.Req
 		cmds = []UserSkillCommand{}
 	}
 	httputil.WriteJSON(w, map[string]any{"commands": cmds})
+}
+
+// 防止草稿编辑期间卸载或重装后将命令交给另一来源。
+func (r *SlashCommandRouter) matchesSkillPlugin(ctx context.Context, input, pluginID string) bool {
+	if r == nil || r.skillReg == nil || r.skillExec == nil {
+		return false
+	}
+	cmd, _, ok := parseSlashCommand(input)
+	if !ok || !strings.Contains(cmd, ":") {
+		return false
+	}
+	sk := r.findUserSkill(ctx, strings.TrimPrefix(cmd, "/"))
+	return sk != nil && sk.PluginID == pluginID
 }

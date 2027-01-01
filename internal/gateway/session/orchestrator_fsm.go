@@ -163,6 +163,10 @@ func (o *orchestrator) handleFSMEvent( //nolint:gocyclo
 			o.handleToolUIEvent(ctx, sink, sessionID, ev.UI, viewIDs)
 		}
 	case types.AgentStreamEventError:
+		if ev.IsNested {
+			_ = sink.Emit(Event{Kind: KindStatus, Payload: map[string]any{"type": "info", "agent_id": ev.AgentID, "message": prefix + string(publicErrorCode(ev.ErrorCode))}})
+			return false
+		}
 		if *inferErr == "" {
 			*inferErr = ev.Content
 			*errorCode = publicErrorCode(ev.ErrorCode)
@@ -222,7 +226,7 @@ func (o *orchestrator) handleFSMEvent( //nolint:gocyclo
 	case types.AgentStreamEventSteerAccepted:
 		_ = sink.Emit(Event{Kind: KindSteerAccepted, Payload: map[string]any{"type": "steer_accepted", "message": ev.Content}})
 	case types.AgentStreamEventStatus:
-		if ev.Content == "task_done" {
+		if !ev.IsNested && ev.Content == "task_done" {
 			return true
 		}
 		payload := map[string]any{"type": "info", "message": ev.Content}

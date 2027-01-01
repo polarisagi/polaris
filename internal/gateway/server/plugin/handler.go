@@ -36,6 +36,8 @@ type PluginHandler struct {
 	// CatalogSync / Catalog 市场目录同步与目录安装（标准市场格式，ADR-0103 决策七）。
 	CatalogSync CatalogSyncer
 	Catalog     CatalogInstaller
+	// RegistryClient 内置官方 MCP Registry 按需搜索与精确复核客户端；未显式注入时回退到 CatalogSync。
+	RegistryClient BuiltinRegistryClient
 	// CatalogOverlay 目录覆盖层（中文 + 四维分类，ADR-0123）；nil 时目录只显示上游原文。
 	CatalogOverlay CatalogOverlaySyncer
 
@@ -48,6 +50,8 @@ type PluginHandler struct {
 	DocLocator *marketplace.DocLocator
 	// DocTranslations 自定义扩展按需翻译持久调度服务。
 	DocTranslations *marketplace.DocTranslationService
+	// CustomEnrichment 自建/用户添加扩展的可选智能补全与手动分类服务（默认关闭自动调用、独立可关闭）。
+	CustomEnrichment *marketplace.CustomEnrichmentService
 	// DocIndex 说明文档集中索引同步器。
 	DocIndex *marketplace.DocIndexSync
 

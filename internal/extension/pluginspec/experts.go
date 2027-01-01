@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/polarisagi/polaris/internal/protocol"
 	"github.com/polarisagi/polaris/pkg/apperr"
 )
 
@@ -19,16 +20,7 @@ type expertParseState struct {
 }
 
 // Expert 只收录显式声明，避免把插件内所有 Agent 自动暴露为产品角色。
-type Expert struct {
-	ID           string              `json:"id"`
-	Type         string              `json:"type"`
-	EntryAgent   string              `json:"entryAgent"`
-	DisplayName  map[string]string   `json:"displayName"`
-	Description  map[string]string   `json:"description"`
-	QuickPrompts []map[string]string `json:"quickPrompts,omitempty"`
-	Members      []string            `json:"members,omitempty"`
-	Greeting     map[string]string   `json:"greeting,omitempty"`
-}
+type Expert = protocol.PluginExpert
 
 type expertWire struct {
 	ID           string              `json:"id"`

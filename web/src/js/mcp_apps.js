@@ -20,7 +20,7 @@ import { authHeaders } from './utils.js'
 //     （桌面 WKWebView 的原生 confirm 不弹框，故不再使用原生对话框。）
 // ============================================================================
 
-const PROTOCOL_VERSION = '2026-01-26'
+import { PROTOCOL_VERSION } from './home.mjs'
 const HOST_DISPLAY_MODES = ['inline', 'fullscreen'] // 本宿主不支持 pip
 const TEARDOWN_TIMEOUT_MS = 2000
 const DEFAULT_IFRAME_HEIGHT = 200

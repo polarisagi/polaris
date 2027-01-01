@@ -167,3 +167,73 @@ func TestHandleListPluginCatalog_UpdateAvailable(t *testing.T) {
 		t.Fatalf("absent: %+v", e)
 	}
 }
+
+func TestApplyCatalogOverlay_UpstreamLightweightSummaryAndOfflineTaxonomy(t *testing.T) {
+	// 1. mode=upstream 条目在来源指纹匹配时叠加双语短摘要，但严格保留 card 分类、信任和安装源。
+	upstreamRaw := json.RawMessage(`{"kind":"plugin","mode":"upstream","source":{"type":"git","url":"https://github.com/example/repo","path":"."}}`)
+	entries := []protocol.RegistryEntry{
+		{
+			ID:          "polarisagi/polaris-official/up-fresh",
+			Name:        "up-fresh",
+			Description: "卡片中文原摘要",
+			NameZh:      "卡片原名",
+			SummaryZh:   "卡片中文原摘要",
+			Topics:      []string{"code"},
+			Departments: []string{"engineering"},
+			Upstream:    upstreamRaw,
+			SourcePin:   "pin-1",
+		},
+		{
+			ID:          "polarisagi/polaris-official/up-stale",
+			Name:        "up-stale",
+			Description: "卡片新描述",
+			NameZh:      "旧卡片名",
+			SummaryZh:   "卡片新描述",
+			Topics:      []string{"databases"},
+			Upstream:    upstreamRaw,
+			SourcePin:   "pin-2",
+		},
+	}
+	overlay := map[string]types.ExtCatalogOverlayRow{
+		"polarisagi/polaris-official/up-fresh": {
+			SrcHash:    marketplace.OverlaySourceHash("up-fresh", "卡片中文原摘要"),
+			NameZh:     "覆盖层中文名",
+			SummaryZh:  "覆盖层中文短介绍",
+			SummaryEn:  "Clean English short summary from README.",
+			Topics:     `["trips"]`,      // 不得覆盖 upstream 原始 card 分类
+			Industries: `["government"]`, // 不得覆盖 upstream 原始 card 分类
+		},
+		"polarisagi/polaris-official/up-stale": {
+			SrcHash:   marketplace.OverlaySourceHash("up-stale", "旧描述"),
+			SummaryEn: "Stale English summary must not apply",
+		},
+	}
+	applyCatalogOverlay(entries, overlay)
+
+	if entries[0].SummaryEn != "Clean English short summary from README." || entries[0].SummaryZh != "覆盖层中文短介绍" {
+		t.Fatalf("matching upstream overlay summaries should apply: %+v", entries[0])
+	}
+	if len(entries[0].Topics) != 1 || entries[0].Topics[0] != "code" || len(entries[0].Industries) != 0 {
+		t.Fatalf("upstream card classification must be preserved: topics=%v industries=%v", entries[0].Topics, entries[0].Industries)
+	}
+	if entries[0].SourcePin != "pin-1" || string(entries[0].Upstream) != string(upstreamRaw) {
+		t.Fatalf("upstream install source/pin must be untouched")
+	}
+	if entries[1].SummaryEn != "" || entries[1].SummaryZh != "卡片新描述" {
+		t.Fatalf("mismatched upstream overlay must not overwrite card summary: %+v", entries[1])
+	}
+
+	// 2. 无网络 / 无 overlay / ExtRepo=nil 时服务端仍返回本地正式 v2 词表
+	hOffline := &PluginHandler{}
+	_, taxRaw := hOffline.loadCatalogOverlay(context.Background())
+	if len(taxRaw) == 0 {
+		t.Fatal("offline/no-overlay handler must still return local taxonomy")
+	}
+	var tax marketplace.OverlayTaxonomy
+	if err := json.Unmarshal(taxRaw, &tax); err != nil {
+		t.Fatalf("unmarshal local taxonomy: %v", err)
+	}
+	if tax.Version != marketplace.BuiltinTaxonomyVersion || tax.Values["topic"]["code"].Zh != "代码" {
+		t.Fatalf("unexpected local taxonomy: version=%d code=%+v", tax.Version, tax.Values["topic"]["code"])
+	}
+}

@@ -2,7 +2,9 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -80,6 +82,12 @@ func (p *PluginInstaller) Install(ctx context.Context, req InstallReq) (InstallR
 	enabled := p.effectiveEnabled(ctx, plug)
 	p.registerSkills(ctx, req, pluginID, plug, enabled)
 	serverIDs := p.registerBundleMCPServers(ctx, req, pluginID, plug, enabled)
+	if req.ComponentPolicy == "upstream" && registrationFailed(plug) {
+		return InstallResult{}, apperr.New(apperr.CodeConflict, "upstream skill registration failed")
+	}
+	if req.ComponentPolicy == "upstream" && (len(serverIDs) != len(plug.MCPServers) || len(plug.Skills) > 0 && p.skillReg == nil) {
+		return InstallResult{}, apperr.New(apperr.CodeForbidden, "upstream component authorization or registration failed")
+	}
 	if err := p.savePlugin(ctx, req, pluginID, plug, enabled); err != nil {
 		return InstallResult{}, err
 	}
@@ -100,7 +108,23 @@ func (p *PluginInstaller) Install(ctx context.Context, req InstallReq) (InstallR
 	return InstallResult{Dir: req.LocalPath, RuntimeID: pluginID}, nil
 }
 
+func registrationFailed(plug *pluginspec.Plugin) bool {
+	for _, d := range plug.Diagnostics {
+		if d.Rule == "polaris.skill.register" {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *PluginInstaller) loadPlugin(ctx context.Context, req InstallReq) (*pluginspec.Plugin, error) {
+	if req.ComponentPolicy == "upstream" {
+		plug, ok := req.Target.(*pluginspec.Plugin)
+		if !ok || plug.Root != req.LocalPath || plug.DefaultEnabled {
+			return nil, apperr.New(apperr.CodeForbidden, "invalid upstream activation")
+		}
+		return plug, nil
+	}
 	opts := pluginspec.LoadOptions{FallbackName: req.Name}
 	if len(req.MarketplaceEntry) > 0 && req.ComponentPolicy != "skills_only" {
 		var entry pluginspec.MarketplaceEntry
@@ -109,12 +133,16 @@ func (p *PluginInstaller) loadPlugin(ctx context.Context, req InstallReq) (*plug
 		}
 		opts.Entry, opts.FallbackName = &entry, entry.Name
 	}
-	if req.ComponentPolicy != "skills_only" {
+	if req.ComponentPolicy != "skills_only" && !pluginspec.NativePackage(req.LocalPath) {
 		opts.RemoteBundles = p.fetchRemoteBundles(ctx, req.LocalPath)
 	}
 	plug, err := pluginspec.Load(req.LocalPath, opts)
 	if err != nil {
 		return nil, apperr.Wrap(apperr.CodeOf(err), "plugin_installer: load", err)
+	}
+	if req.CatalogID == "" && pluginspec.NativePackage(req.LocalPath) {
+		hash := sha256.Sum256([]byte(req.InstID))
+		plug.Name = fmt.Sprintf("%s-%x", plug.Name, hash[:6])
 	}
 	if err := applyPluginComponentPolicy(req, plug); err != nil {
 		return nil, err
@@ -127,6 +155,7 @@ func applyPluginComponentPolicy(req InstallReq, plug *pluginspec.Plugin) error {
 	case "":
 		return nil
 	case "skills_only":
+		plug.Workbench = nil
 		plug.Agents, plug.Experts, plug.Hooks, plug.MCPServers = nil, nil, nil, nil
 		plug.Apps, plug.UserConfig, plug.Channels, plug.Dependencies = nil, nil, nil, nil
 		plug.ScheduledTasks, plug.SetupTool, plug.StatusTool, plug.DefaultPrompts = nil, "", "", nil
@@ -156,6 +185,9 @@ func (p *PluginInstaller) Uninstall(ctx context.Context, req UninstallReq) error
 		pluginID = PluginRuntimeID(req.InstID) // runtime_id 回写修复前安装的实例
 	}
 	installPath, _ := p.extRepo.GetPluginInstallPath(ctx, pluginID)
+	if err := p.removeUpstreamBackup(ctx, pluginID, installPath); err != nil {
+		return err
+	}
 	if err := p.resetPreviousComponents(ctx, pluginID); err != nil {
 		return apperr.Wrap(apperr.CodeOf(err), "plugin_installer.Uninstall", err)
 	}
@@ -395,6 +427,20 @@ func (p *PluginInstaller) savePluginTemplatesFile(dir, pluginID string, plug *pl
 	path := filepath.Join(dir, "automation_templates.yaml")
 	if err := os.WriteFile(path, b, 0644); err != nil {
 		return apperr.Wrap(apperr.CodeInternal, "savePluginTemplatesFile: write file", err)
+	}
+	return nil
+}
+
+func (p *PluginInstaller) removeUpstreamBackup(ctx context.Context, pluginID, installPath string) error {
+	if installPath != "" && filepath.Base(filepath.Dir(installPath)) == "polaris-official" {
+		manifest, _ := p.extRepo.GetPluginManifest(ctx, pluginID)
+		var plug pluginspec.Plugin
+		if json.Unmarshal([]byte(manifest), &plug) == nil && plug.UpstreamDigest != "" {
+			backup := filepath.Join(filepath.Dir(installPath), ".previous-"+filepath.Base(installPath))
+			if err := os.RemoveAll(backup); err != nil {
+				return apperr.Wrap(apperr.CodeInternal, "remove upstream backup", err)
+			}
+		}
 	}
 	return nil
 }

@@ -59,6 +59,7 @@ Alpine.store('projects', {
   },
 
   setCurrent(id) {
+    if (this.current !== (id || DEFAULT_ID) && Alpine.store('workbench')?.active) Alpine.store('chat').newSession()
     this.current = id || DEFAULT_ID
     try { localStorage.setItem(LS_KEY, this.current) } catch { /* 私有窗口等 */ }
   },

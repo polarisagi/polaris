@@ -162,6 +162,7 @@ ExtCatalogOverlayRow struct {
 	SrcHash       string
 	NameZh        string
 	SummaryZh     string
+	SummaryEn     string
 	DescriptionZh string
 	DescriptionEn string
 	Topics        string
@@ -211,6 +212,83 @@ type (
 		ResultCachePath  string
 		CreatedAt        string
 		UpdatedAt        string
+	}
+
+	// ExtUserClassificationRow 对应 extension_user_classifications 表一行（用户手动/采用分类覆盖）。
+	ExtUserClassificationRow struct {
+		PrincipalID  string
+		SourceKey    string
+		SourceFP     string
+		CatalogID    string
+		Topics       string
+		Departments  string
+		Industries   string
+		Life         string
+		Cleared      int
+		NameZh       string
+		SummaryZh    string
+		SummaryEn    string
+		Origin       string
+		PreviousJSON string
+		UpdatedAt    string
+	}
+
+	// ExtUserDocRow 对应 extension_user_docs 表一行（用户采用的私有中文说明正文）。
+	ExtUserDocRow struct {
+		PrincipalID    string
+		CatalogID      string
+		SourceKey      string
+		SourceFP       string
+		InstanceKey    string
+		SourceRevision string
+		SourceSHA256   string
+		DocZh          string
+		ModelID        string
+		DraftID        string
+		UpdatedAt      string
+	}
+
+	// ExtEnrichmentPolicyRow 对应 extension_enrichment_policies 表一行（自建扩展智能补全开关与外发授权）。
+	ExtEnrichmentPolicyRow struct {
+		PrincipalID          string
+		SourceKey            string
+		Enabled              int
+		AutoDraftEnabled     int
+		AllowPrivateOutbound int
+		ConsentModel         string
+		ConsentScope         string
+		ConsentAt            string
+		UpdatedAt            string
+	}
+
+	// ExtEnrichmentDraftRow 对应 extension_enrichment_drafts 表一行（自建扩展智能补全草稿与任务状态）。
+	ExtEnrichmentDraftRow struct {
+		DraftID              string
+		PrincipalID          string
+		SourceKey            string
+		InstanceKey          string
+		CatalogID            string
+		SourceRevision       string
+		ContentHash          string
+		TaxonomyVersion      int
+		PromptVersion        string
+		Mode                 string
+		Status               string
+		SourceKind           string
+		ModelID              string
+		SuggestedTopics      string
+		SuggestedDepartments string
+		SuggestedIndustries  string
+		SuggestedLife        string
+		SuggestedNameZh      string
+		SuggestedSummaryZh   string
+		SuggestedDocZh       string
+		Rationale            string
+		Confidence           string
+		ErrorCode            string
+		Attempts             int
+		CreatedAt            string
+		UpdatedAt            string
 	}
 )
 

@@ -77,6 +77,7 @@ type MCPServerInfo struct {
 // MCPClientConfig MCP Server 连接配置。
 // @canonical: 此处为唯一定义，extension/mcp 包以 type alias 引用。
 type MCPClientConfig struct {
+	Upstream  bool              `json:"-"`
 	Transport MCPTransport      // "stdio" | "sse" | "streamable_http"
 	Command   string            // stdio: 可执行命令
 	Args      []string          // stdio: 命令参数

@@ -58,19 +58,25 @@ type OverlayTaxonomy struct {
 	Values  map[string]map[string]OverlayLabel `json:"values"`
 }
 
-// OverlayZh 条目的中文文本。
+// OverlayZh 条目的中文短元数据。
 type OverlayZh struct {
 	Name        string `json:"name,omitempty"`
 	Summary     string `json:"summary,omitempty"`
 	Description string `json:"description,omitempty"`
 }
 
+// OverlayEn 条目的英文短元数据（CONTRACT §4：仅存短摘要，不复活长正文）。
+type OverlayEn struct {
+	Summary string `json:"summary,omitempty"`
+}
+
 // OverlayEntry index.json 中单个目录条目的覆盖数据。
 type OverlayEntry struct {
 	// H 上游 name+description 的指纹（OverlaySourceHash），用于判断中文是否过期。
-	H  string    `json:"h"`
-	Zh OverlayZh `json:"zh"`
-	// EnDescription 上游目录条目描述为空时，生成器从插件清单补出的英文描述。
+	H  string     `json:"h"`
+	Zh OverlayZh  `json:"zh"`
+	En *OverlayEn `json:"en,omitempty"`
+	// EnDescription 历史兼容字段，读入后不落库、不展示。
 	EnDescription string   `json:"en_description,omitempty"`
 	Topic         []string `json:"topic,omitempty"`
 	Department    []string `json:"department,omitempty"`
@@ -94,29 +100,26 @@ func OverlaySourceHash(name, description string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// SanitizeOverlay 校验契约版本并清洗全部条目：截断超长文本、去控制字符、丢弃词表外的分类取值。
-// 返回可直接落库的行；词表以 JSON 原样返回供落库。
+// SanitizeOverlay 校验契约版本并按本地正式单源词表清洗全部条目：截断超长文本、去控制字符、
+// 静默丢弃未知分类取值。远端 taxonomy 不得改写本地标签、顺序或定义（ADR-0123 2027-01-01 复核）。
 func SanitizeOverlay(idx *OverlayIndex) ([]types.ExtCatalogOverlayRow, string, error) {
 	if idx == nil || idx.Schema != OverlaySchemaVersion {
 		return nil, "", apperr.New(apperr.CodeInvalidInput, "marketplace: unsupported overlay schema")
 	}
+	localTax, err := GetBuiltinTaxonomy()
+	if err != nil {
+		return nil, "", err
+	}
 	known := map[string]map[string]bool{}
-	cleanTax := OverlayTaxonomy{Version: idx.Taxonomy.Version, Values: map[string]map[string]OverlayLabel{}}
 	for _, f := range OverlayFacets() {
 		known[f] = map[string]bool{}
-		cleanTax.Values[f] = map[string]OverlayLabel{}
-		for id, l := range idx.Taxonomy.Values[f] {
-			id = cleanText(id, 64)
-			if id == "" {
-				continue
-			}
+		for id := range localTax.Values[f] {
 			known[f][id] = true
-			cleanTax.Values[f][id] = OverlayLabel{En: cleanText(l.En, overlayMaxNameRunes), Zh: cleanText(l.Zh, overlayMaxNameRunes)}
 		}
 	}
-	taxJSON, err := json.Marshal(cleanTax)
+	taxJSON, err := json.Marshal(localTax.ToOverlayTaxonomy())
 	if err != nil {
-		return nil, "", apperr.Wrap(apperr.CodeInternal, "marketplace: marshal overlay taxonomy", err)
+		return nil, "", apperr.Wrap(apperr.CodeInternal, "marketplace: marshal local overlay taxonomy", err)
 	}
 	rows := make([]types.ExtCatalogOverlayRow, 0, len(idx.Entries))
 	for id, e := range idx.Entries {
@@ -124,18 +127,23 @@ func SanitizeOverlay(idx *OverlayIndex) ([]types.ExtCatalogOverlayRow, string, e
 		if id == "" || utf8.RuneCountInString(id) > overlayMaxIDRunes || e.H == "" {
 			continue
 		}
+		summaryEn := ""
+		if e.En != nil {
+			summaryEn = cleanText(e.En.Summary, overlayMaxSummaryRunes)
+		}
 		rows = append(rows, types.ExtCatalogOverlayRow{
 			CatalogID: id,
 			SrcHash:   cleanText(e.H, 64),
 			NameZh:    cleanText(e.Zh.Name, overlayMaxNameRunes),
 			SummaryZh: cleanText(e.Zh.Summary, overlayMaxSummaryRunes),
-			// 完整说明由文档服务按需读取；覆盖层只负责卡片短字段。
+			SummaryEn: summaryEn,
+			// 完整说明由文档服务按需读取；覆盖层只负责卡片短字段，禁止复活长说明。
 			DescriptionZh: "",
 			DescriptionEn: "",
-			Topics:        facetJSON(e.Topic, known["topic"], overlayFacetMax("topic")),
-			Departments:   facetJSON(e.Department, known["department"], overlayFacetMax("department")),
-			Industries:    facetJSON(e.Industry, known["industry"], overlayFacetMax("industry")),
-			Life:          facetJSON(e.Life, known["life"], overlayFacetMax("life")),
+			Topics:        facetJSON(e.Topic, known["topic"], localTax.FacetMax("topic")),
+			Departments:   facetJSON(e.Department, known["department"], localTax.FacetMax("department")),
+			Industries:    facetJSON(e.Industry, known["industry"], localTax.FacetMax("industry")),
+			Life:          facetJSON(e.Life, known["life"], localTax.FacetMax("life")),
 			Featured:      e.Featured,
 		})
 	}
@@ -266,6 +274,9 @@ func (s *CatalogSync) Entries(ctx context.Context, mp protocol.Marketplace) ([]p
 	for i := range entries {
 		entries[i].Publisher = firstNonEmpty(entries[i].Publisher, mp.Publisher)
 		entries[i].TrustTier = mp.TrustTier
+		if len(entries[i].Upstream) > 0 {
+			entries[i].TrustTier = min(mp.TrustTier, int(types.TrustCommunity))
+		}
 	}
 	return entries, nil
 }

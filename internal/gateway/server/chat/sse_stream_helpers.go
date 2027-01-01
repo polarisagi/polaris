@@ -2,8 +2,9 @@ package chat
 
 // agentStreamRequest 是 HandleAgentStream 的请求体。
 type agentStreamRequest struct {
-	Input     string `json:"input"`
-	SessionID string `json:"session_id,omitempty"`
+	SkillPluginID string `json:"skill_plugin_id,omitempty"`
+	Input         string `json:"input"`
+	SessionID     string `json:"session_id,omitempty"`
 	// ProjectID 新会话归属的项目（ADR-0097）；已存在会话以库内归属为准，空 = 默认项目。
 	ProjectID       string          `json:"project_id,omitempty"`
 	RunID           string          `json:"run_id,omitempty"`

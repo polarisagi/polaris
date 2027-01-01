@@ -252,6 +252,7 @@ func NewServer(ctx context.Context, addr string, dataDir string, agentPool proto
 		}
 	}
 	s.pluginHandler.DocTranslations = marketplace.NewDocTranslationService(s.extRepo, locator, p, dataDir)
+	s.pluginHandler.CustomEnrichment = marketplace.NewCustomEnrichmentService(s.extRepo, locator, p)
 	mux := http.NewServeMux()
 
 	s.registerRoutes(mux)
@@ -283,6 +284,30 @@ func NewServer(ctx context.Context, addr string, dataDir string, agentPool proto
 func blackboardConcrete(bb protocol.Blackboard) *orchestrator.SQLiteBlackboard {
 	concrete, _ := bb.(*orchestrator.SQLiteBlackboard)
 	return concrete
+}
+
+func (s *Server) startPluginServices() {
+	if s.pluginHandler == nil {
+		return
+	}
+	if s.pluginHandler.DocTranslations != nil {
+		s.pluginHandler.DocTranslations.Start(context.Background())
+	}
+	if s.pluginHandler.CustomEnrichment != nil {
+		s.pluginHandler.CustomEnrichment.Start(context.Background())
+	}
+}
+
+func (s *Server) stopPluginServices() {
+	if s.pluginHandler == nil {
+		return
+	}
+	if s.pluginHandler.DocTranslations != nil {
+		s.pluginHandler.DocTranslations.Stop()
+	}
+	if s.pluginHandler.CustomEnrichment != nil {
+		s.pluginHandler.CustomEnrichment.Stop()
+	}
 }
 
 // Start 非阻塞启动服务器。
@@ -339,13 +364,8 @@ func (s *Server) Start() error {
 		})
 	}
 
-	concurrent.SafeGo(context.Background(), "gateway.server.boot_marketplace_init", func(ctx context.Context) {
-		s.bootMarketplaceInit(ctx)
-	})
-
-	if s.pluginHandler != nil && s.pluginHandler.DocTranslations != nil {
-		s.pluginHandler.DocTranslations.Start(context.Background())
-	}
+	s.startMarketplaceSync()
+	s.startPluginServices()
 
 	// MCP Apps Sandbox proxy 监听器（M8f-1）：AppsEnabled=false 时不启动，
 	// GET /v1/mcp-apps/config 相应返回 enabled=false（见 server_handlers_mcp_apps.go）。
@@ -364,6 +384,9 @@ func (s *Server) Start() error {
 // Shutdown 优雅关闭服务器。
 func (s *Server) Shutdown(ctx context.Context) error {
 	// 停止 Cron runner（释放已排队任务 goroutine，拒绝新触发）
+	if s.marketplaceCancel != nil {
+		s.marketplaceCancel()
+	}
 	if s.cronCancel != nil {
 		s.cronCancel()
 	}
@@ -373,9 +396,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.channelMgr != nil {
 		s.channelMgr.StopAll()
 	}
-	if s.pluginHandler != nil && s.pluginHandler.DocTranslations != nil {
-		s.pluginHandler.DocTranslations.Stop()
-	}
+	s.stopPluginServices()
 	if s.chatHandler != nil {
 		// 后台回合不再随连接断开而结束，关停时须显式取消并等其落库已产出内容（ADR-0116）。
 		s.chatHandler.Shutdown(ctx)
@@ -436,4 +457,29 @@ func usageQueryRepo(db protocol.SQLQuerier) protorepo.LLMSessionUsageRepository 
 		return nil
 	}
 	return repo.NewSQLiteLLMUsageQuery(db)
+}
+
+func (s *Server) startMarketplaceSync() {
+	if s.pluginHandler == nil {
+		return
+	}
+	parent := s.rootCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	marketCtx, cancelMarket := context.WithCancel(parent)
+	s.marketplaceCancel = cancelMarket
+	concurrent.SafeGo(marketCtx, "gateway.server.boot_marketplace_init", func(ctx context.Context) {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			s.bootMarketplaceInit(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+
 }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -38,9 +39,148 @@ func legacyObjects() []struct{ filePrefix, object string } {
 	}
 }
 
+// extensionCatalogObjects 是 019 在 ecd42ae 之后新增的表与索引（旧库已登记版本 19，不会重放）。
+// 顺序即创建顺序；语句一律从内嵌建表文件按名摘取。
+func extensionCatalogObjects() []string {
+	return []string{
+		"extension_user_classifications", "idx_ext_user_cls_principal", "extension_user_docs",
+		"extension_enrichment_policies",
+		"extension_enrichment_drafts", "idx_ext_enrich_dedup", "idx_ext_enrich_principal_catalog",
+	}
+}
+
+// upgradeExtensionCatalogSchema 受控补齐已登记 019 的旧库：新表按名摘取建表语句，
+// 旧表缺列时走「拷贝 → 按建表文件重建 → 回灌」，不使用 ALTER；整体单事务，失败回滚且不改动旧数据。
+func (s *SQLiteStore) upgradeExtensionCatalogSchema() error {
+	if s.schemaFS == nil {
+		return nil
+	}
+	hasSummaryEn, overlayExists, err := columnExists(s.db, "extension_catalog_overlay", "summary_en")
+	if err != nil {
+		return err
+	}
+	if !overlayExists {
+		return nil // 019 尚未应用（精简库）：runMigrations 会建出完整结构
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return apperr.Wrap(apperr.CodeInternal, "legacy upgrade: begin extension catalog tx", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // 已提交时为 no-op
+	if err := s.rebuildOutdatedExtensionTables(tx, hasSummaryEn); err != nil {
+		return err
+	}
+	// ecd42ae 版本的去重索引覆盖所有状态，会阻止终态之后的新一轮；索引非部分索引时丢弃后按建表文件重建。
+	if err := dropNonPartialDedupIndex(tx); err != nil {
+		return err
+	}
+	for _, obj := range extensionCatalogObjects() {
+		stmt, err := findCreateStatement(s.schemaFS, "019_", obj)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(stmt); err != nil {
+			return apperr.Wrap(apperr.CodeInternal, "legacy upgrade: create "+obj, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return apperr.Wrap(apperr.CodeInternal, "legacy upgrade: commit extension catalog", err)
+	}
+	return nil
+}
+
+func (s *SQLiteStore) rebuildOutdatedExtensionTables(tx *sql.Tx, hasSummaryEn bool) error {
+	if !hasSummaryEn {
+		if err := rebuildTableFromSchema(tx, s.schemaFS, "019_", "extension_catalog_overlay"); err != nil {
+			return err
+		}
+		slog.Info("store: 存量库 extension_catalog_overlay 已重建并保留原有行")
+	}
+	for _, check := range []struct{ table, column string }{
+		{"extension_user_classifications", "source_fp"},
+		{"extension_user_docs", "source_revision"},
+	} {
+		// 必须走同一事务 tx：SQLite 写池单连接，在 tx 内查询 s.db 会自死锁。
+		has, exists, err := columnExistsTx(tx, check.table, check.column)
+		if err != nil {
+			return err
+		}
+		if exists && !has {
+			if err := rebuildTableFromSchema(tx, s.schemaFS, "019_", check.table); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func columnExistsTx(tx *sql.Tx, table, column string) (has, tableExists bool, err error) {
+	rows, err := tx.Query("SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return false, false, apperr.Wrap(apperr.CodeInternal, "legacy upgrade: table_info "+table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		tableExists = true
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, false, apperr.Wrap(apperr.CodeInternal, "legacy upgrade: scan table_info", err)
+		}
+		if name == column {
+			has = true
+		}
+	}
+	return has, tableExists, rows.Err() //nolint:wrapcheck // 迭代错误原样返回
+}
+
+func rebuildTableFromSchema(tx *sql.Tx, fsys fs.FS, filePrefix, table string) error {
+	stmt, err := findCreateStatement(fsys, filePrefix, table)
+	if err != nil {
+		return err
+	}
+	cols, err := txColumns(tx, table)
+	if err != nil {
+		return err
+	}
+	list := strings.Join(cols, ",")
+	bak := "_legacy_bak_" + table
+	for _, q := range []string{
+		"CREATE TEMP TABLE " + bak + " AS SELECT " + list + " FROM " + table,
+		"DROP TABLE " + table,
+		stmt,
+		"INSERT INTO " + table + "(" + list + ") SELECT " + list + " FROM " + bak,
+		"DROP TABLE " + bak,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return apperr.Wrap(apperr.CodeInternal, "legacy upgrade: rebuild "+table, err)
+		}
+	}
+	return nil
+}
+
+func txColumns(tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.Query("SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return nil, apperr.Wrap(apperr.CodeInternal, "legacy upgrade: table_info "+table, err)
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, apperr.Wrap(apperr.CodeInternal, "legacy upgrade: scan table_info", err)
+		}
+		cols = append(cols, n)
+	}
+	return cols, rows.Err() //nolint:wrapcheck // 迭代错误原样返回
+}
+
 // upgradeLegacySchema 幂等补齐存量库的列与对象。必须在 runMigrations 之后调用。
 func (s *SQLiteStore) upgradeLegacySchema() error {
 	if err := ensureColumns(s.db); err != nil {
+		return err
+	}
+	if err := s.upgradeExtensionCatalogSchema(); err != nil {
 		return err
 	}
 	if s.schemaFS == nil {
@@ -300,4 +440,20 @@ func distinctModelIDs(tx *sql.Tx) ([]string, error) {
 		return nil, apperr.Wrap(apperr.CodeInternal, "reprice: iterate models", err)
 	}
 	return models, nil
+}
+
+func dropNonPartialDedupIndex(tx *sql.Tx) error {
+	var partial int
+	err := tx.QueryRow(`SELECT "partial" FROM pragma_index_list('extension_enrichment_drafts') WHERE name='idx_ext_enrich_dedup'`).Scan(&partial)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && partial == 1) {
+		return nil
+	}
+	if err != nil {
+		// 草稿表尚不存在时 pragma 返回空集，上面已覆盖；其他错误如实上抛。
+		return apperr.Wrap(apperr.CodeInternal, "legacy upgrade: inspect dedup index", err)
+	}
+	if _, err := tx.Exec("DROP INDEX idx_ext_enrich_dedup"); err != nil {
+		return apperr.Wrap(apperr.CodeInternal, "legacy upgrade: drop dedup index", err)
+	}
+	return nil
 }

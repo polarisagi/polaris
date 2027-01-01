@@ -115,6 +115,9 @@ func sanitizeIndexEntry(catID string, e DocIndexEntry) (*types.ExtDocIndexRow, e
 	if sourceKind == "" {
 		sourceKind = "readme"
 	}
+	if sourceKind != "readme" && sourceKind != "skill" && sourceKind != "reference" {
+		return nil, apperr.New(apperr.CodeInvalidInput, "marketplace: invalid source kind "+sourceKind+" for "+catID)
+	}
 	row := &types.ExtDocIndexRow{
 		CatalogID:       catID,
 		MarketplaceID:   strings.TrimSpace(e.MarketplaceID),

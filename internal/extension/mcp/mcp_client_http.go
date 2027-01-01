@@ -30,6 +30,9 @@ func (c *MCPClient) httpPostOnly(ctx context.Context, url string, body []byte, r
 		return wrapAuthChallenge(c.cfg.ServerName, ace)
 	}
 	if resp.StatusCode >= 300 {
+		if c.cfg.Upstream {
+			return apperr.New(apperr.CodeInternal, fmt.Sprintf("mcp: POST status %d", resp.StatusCode))
+		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return apperr.New(apperr.CodeInternal, fmt.Sprintf("mcp: POST status %d: %s", resp.StatusCode, b))
 	}
@@ -53,6 +56,13 @@ func (c *MCPClient) httpPostReceive(ctx context.Context, url string, body []byte
 	defer resp.Body.Close()
 	if ace := authChallengeFromResponse(resp); ace != nil {
 		return nil, wrapAuthChallenge(c.cfg.ServerName, ace)
+	}
+	if c.cfg.Upstream && resp.StatusCode >= 300 {
+		return nil, apperr.New(apperr.CodeInternal, fmt.Sprintf("mcp: HTTP status %d", resp.StatusCode))
+	}
+	// 通知和客户端回复被接受后没有 JSON-RPC 响应体，不能按普通请求解码。
+	if rpc.ID == nil && resp.StatusCode == http.StatusAccepted {
+		return nil, nil
 	}
 	// 旧纪元（2025-11-25）Streamable HTTP：initialize 响应可分配会话，之后每个请求回传。
 	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" && rpc.Method == "initialize" {

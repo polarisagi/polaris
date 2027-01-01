@@ -17,6 +17,7 @@ import (
 	"github.com/polarisagi/polaris/internal/extension/marketplace"
 
 	"github.com/polarisagi/polaris/internal/protocol"
+	"github.com/polarisagi/polaris/pkg/apperr"
 	"github.com/polarisagi/polaris/pkg/concurrent"
 	apptypes "github.com/polarisagi/polaris/pkg/types"
 	"github.com/polarisagi/polaris/pkg/util"
@@ -26,17 +27,25 @@ import (
 // 排序规则：已安装优先 → 精选权重 → 官方市场优先（SortOrder == 0）→ 名字字母序。
 // 条目叠加目录覆盖层（中文、四维分类、精选，ADR-0123），响应附带分类词表 taxonomy。
 // 已安装的条目只出现一次（installed=true），不在未安装区重复展示。
-// 支持 view（connector/plugin/skill）与 scope（curated/registry/all）服务端过滤。
+// 支持 view（workbench/expert/connector/plugin/skill）与 scope（curated/registry/all）服务端过滤。
 // GET /v1/plugins/catalog
 func (h *PluginHandler) HandleListPluginCatalog(w http.ResponseWriter, r *http.Request) {
 	view := r.URL.Query().Get("view")
 	switch view {
-	case "", "connector", "plugin", "skill":
+	case "", "workbench", "expert", "connector", "plugin", "skill":
 	default:
 		httputil.RespondError(w, "unsupported catalog view", nil, http.StatusBadRequest)
 		return
 	}
 	scope := r.URL.Query().Get("scope")
+	if scope == "registry" {
+		if view != "" && view != "connector" {
+			httputil.RespondError(w, "registry scope is only supported for connectors", nil, http.StatusBadRequest)
+			return
+		}
+		h.handleRegistrySearch(w, r)
+		return
+	}
 	if view == "connector" && scope == "" {
 		scope = "curated"
 	}
@@ -62,6 +71,8 @@ func (h *PluginHandler) HandleListPluginCatalog(w http.ResponseWriter, r *http.R
 	// 目录覆盖层（ADR-0123）：中文与四维分类；失败时降级为上游原文。
 	overlay, taxonomy := h.loadCatalogOverlay(r.Context())
 	applyCatalogOverlay(uniqueResult, overlay)
+	// 用户手动/采用分类优先于来源标注与覆盖层（含主动清空）；未确认草稿不进入列表。
+	h.applyUserClassifications(r.Context(), authcontext.FromContext(r.Context()).UserID, uniqueResult)
 
 	// 排序键：(installed_rank=0/1, featured desc, marketplace_sort_order, name_lower)
 	sort.Slice(uniqueResult, func(i, j int) bool {
@@ -117,31 +128,15 @@ func (h *PluginHandler) HandleInstallPlugin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// TrustUntrusted(0) 安装直接拒绝
-	var trustTier int
-	var payload string
-	err := h.DB.QueryRowContext(r.Context(),
-		`SELECT trust_tier, payload FROM extension_catalog WHERE id=?`, req.CatalogID).
-		Scan(&trustTier, &payload)
-	if err != nil {
-		httputil.RespondError(w, "Catalog entry not found", err, http.StatusNotFound)
-		return
-	}
-	if trustTier == 0 {
-		httputil.RespondError(w, "untrusted entry, installation rejected", nil, http.StatusForbidden)
-		return
-	}
-
-	var entry protocol.RegistryEntry
-	if err := json.Unmarshal([]byte(payload), &entry); err != nil {
-		httputil.RespondError(w, "malformed catalog entry", nil, http.StatusInternalServerError)
+	entry, isBuiltinReg, ok := h.resolveInstallTarget(w, r, req)
+	if !ok {
 		return
 	}
 
 	// 防重复
 	var existCount int
 	errExist := h.DB.QueryRowContext(r.Context(),
-		`SELECT COUNT(*) FROM extension_instances WHERE catalog_id=?`, req.CatalogID).
+		`SELECT COUNT(*) FROM extension_instances WHERE catalog_id=? AND COALESCE(status,'') NOT IN ('error','failed')`, req.CatalogID).
 		Scan(&existCount)
 	if errExist != nil {
 		httputil.RespondError(w, "failed to check existing installation", nil, http.StatusInternalServerError)
@@ -161,6 +156,7 @@ func (h *PluginHandler) HandleInstallPlugin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	authCtx := authcontext.FromContext(r.Context())
+	authPrincipal := authenticatedPrincipal(r)
 	principal := authCtx.UserID
 	if principal == "" {
 		principal = "user"
@@ -176,6 +172,18 @@ func (h *PluginHandler) HandleInstallPlugin(w http.ResponseWriter, r *http.Reque
 		Publisher:   entry.Publisher,
 		HasHooks:    hasHooks,
 	}
+	if pin := r.Header.Get("X-Polaris-Source-Pin"); pin != "" && pin != entry.SourcePin {
+		httputil.RespondError(w, "目录来源已变化，请刷新", nil, http.StatusConflict)
+		return
+	}
+	if len(entry.Upstream) > 0 {
+		if h.Catalog == nil || entry.SourcePin == "" || entry.ID != req.CatalogID {
+			httputil.RespondError(w, "upstream installer unavailable", nil, http.StatusServiceUnavailable)
+			return
+		}
+		installReq.ExtType = "plugin"
+	}
+	upstreamReq := marketplace.CatalogInstallRequest{CatalogID: req.CatalogID, ExtensionID: extID, Principal: principal, SourcePin: entry.SourcePin}
 	if err := h.InstallMgr.Authorize(r.Context(), installReq); err != nil { //nolint:nestif
 		if errors.Is(err, marketplace.ErrRequiresApproval) {
 			// Trigger HITL via hitlGateway
@@ -186,19 +194,14 @@ func (h *PluginHandler) HandleInstallPlugin(w http.ResponseWriter, r *http.Reque
 					resp, err := h.HITLGateway.Prompt(bgCtx, apptypes.HITLPrompt{
 						ID:             extID,
 						CheckpointType: "security_review",
-						PromptText:     "Approve installation for extension: " + entry.Name,
+						PromptText:     "Approve installation for extension: " + entry.Name + " " + entry.Publisher + " " + entry.SourcePin,
 						Options: []apptypes.HITLOption{
 							{Key: "approve", Label: "Approve"},
 							{Key: "deny", Label: "Deny"},
 						},
 					})
 					if err == nil && resp != nil && resp.Approved {
-						switch entry.Type {
-						case "mcp", "":
-							_, err = h.internalInstallMCP(bgCtx, extID, &entry, req, now, true)
-						default: // skill | plugin | app
-							_, err = h.internalInstallGeneric(bgCtx, extID, &entry, req, now, true)
-						}
+						err = h.installApproved(bgCtx, upstreamReq, entry, req, now, authPrincipal)
 						if err != nil {
 							slog.Error("marketplace: failed to install extension after HITL", "id", extID, "err", err)
 						} else {
@@ -215,11 +218,28 @@ func (h *PluginHandler) HandleInstallPlugin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if len(entry.Upstream) > 0 {
+		id, err := h.Catalog.Install(r.Context(), upstreamReq)
+		if err != nil {
+			httputil.RespondError(w, "", err, apperr.HTTPStatus(apperr.CodeOf(err)))
+			return
+		}
+		h.triggerAutoDraftForEntry(authPrincipal, entrySourceKey(entry.MarketplaceID), req.CatalogID)
+		httputil.WriteJSONStatus(w, http.StatusCreated, map[string]any{"id": id, "status": "installed", "enabled": false, "verified": true})
+		return
+	}
+	if isBuiltinReg {
+		// 仅在通过安全门授权后单条写入目录缓存，避免拒绝安装污染缓存或覆盖同源其余已装条目。
+		if err := h.persistBuiltinRegistryCatalogEntry(r.Context(), entry); err != nil {
+			httputil.RespondError(w, "failed to persist catalog entry", err, apperr.HTTPStatus(apperr.CodeOf(err)))
+			return
+		}
+	}
 	switch entry.Type {
 	case "mcp", "":
-		h.installMCPExtension(w, r, extID, &entry, req, now)
+		h.installMCPExtension(w, r, extID, &entry, req, now, authPrincipal)
 	default: // skill | plugin | app
-		h.installGenericExtension(w, r, extID, &entry, req, now)
+		h.installGenericExtension(w, r, extID, &entry, req, now, authPrincipal)
 	}
 	h.ClearToolSchemaCache()
 	slog.Info("marketplace: installed extension", "id", extID, "type", entry.Type, "name", entry.Name)
@@ -252,7 +272,9 @@ func (h *PluginHandler) HandleUninstallPlugin(w http.ResponseWriter, r *http.Req
 	// 复用既有 extension_instances.status 字段）观察最终状态是否变为已删除/error。
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]string{"status": "uninstalling"}) //nolint:errcheck
+	if err := json.NewEncoder(w).Encode(map[string]string{"status": "uninstalling"}); err != nil {
+		slog.Warn("uninstall response failed", "err", err)
+	}
 }
 
 // Marketplace CRUD ---------------------------------------------------------
@@ -333,8 +355,51 @@ func (h *PluginHandler) HandleAddMarketplace(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		h.indexCatalogRows(rows)
+		h.triggerAutoDraftsForSource(authenticatedPrincipal(r), req.ID, rows)
 	}
 	httputil.WriteJSONStatus(w, http.StatusCreated, req)
+}
+
+func entrySourceKey(marketplaceID string) string {
+	if strings.TrimSpace(marketplaceID) != "" {
+		return strings.TrimSpace(marketplaceID)
+	}
+	return "user"
+}
+
+// triggerAutoDraftForEntry 在安装或导入成功后，仅对已认证主体且已开启自动草稿与授权的来源异步生成草稿。
+func (h *PluginHandler) triggerAutoDraftForEntry(principalID, sourceKey, catalogID string) {
+	p := strings.TrimSpace(principalID)
+	if h.CustomEnrichment == nil || p == "" || strings.TrimSpace(catalogID) == "" {
+		return
+	}
+	sk := entrySourceKey(sourceKey)
+	concurrent.SafeGo(context.Background(), "gateway.plugin.auto_enrichment_draft", func(ctx context.Context) {
+		if _, err := h.CustomEnrichment.TriggerAutoDraftOnSourceChange(ctx, p, sk, catalogID); err != nil {
+			slog.Debug("plugin_enrichment: auto draft skipped", "catalog_id", catalogID, "err", err)
+		}
+	})
+}
+
+// triggerAutoDraftsForSource 仅在用户显式为该自定义来源开启自动草稿时，异步为新增/变更条目生成草稿（默认关闭、零调用）。
+// 严格要求已认证主体，禁止以后台默认身份代替用户。
+func (h *PluginHandler) triggerAutoDraftsForSource(principalID, sourceKey string, rows []apptypes.ExtCatalogRow) {
+	p := strings.TrimSpace(principalID)
+	if h.CustomEnrichment == nil || p == "" || len(rows) == 0 {
+		return
+	}
+	limit := min(len(rows), 20)
+	batch := append([]apptypes.ExtCatalogRow(nil), rows[:limit]...)
+	concurrent.SafeGo(context.Background(), "gateway.plugin.auto_enrichment_drafts", func(ctx context.Context) {
+		for _, r := range batch {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := h.CustomEnrichment.TriggerAutoDraftOnSourceChange(ctx, p, sourceKey, r.ID); err != nil {
+				slog.Debug("plugin_enrichment: auto draft skipped", "catalog_id", r.ID, "err", err)
+			}
+		}
+	})
 }
 
 // HandleDeleteMarketplace DELETE /v1/plugins/marketplaces/{id}
@@ -358,4 +423,59 @@ func cond(pred bool, a, b string) string {
 		return a
 	}
 	return b
+}
+
+func (h *PluginHandler) resolveInstallTarget(w http.ResponseWriter, r *http.Request, req protocol.PluginInstallRequest) (protocol.RegistryEntry, bool, bool) {
+	if marketplace.IsBuiltinMCPRegistryCatalogID(req.CatalogID) {
+		entry, status, err := h.resolveBuiltinRegistryInstall(r.Context(), r, req)
+		if err != nil {
+			httputil.RespondError(w, registryErrorMessage(err), err, status)
+			return protocol.RegistryEntry{}, true, false
+		}
+		return entry, true, true
+	}
+	// TrustUntrusted(0) 安装直接拒绝
+	var trustTier int
+	var payload string
+	if err := h.DB.QueryRowContext(r.Context(),
+		`SELECT trust_tier, payload FROM extension_catalog WHERE id=?`, req.CatalogID).
+		Scan(&trustTier, &payload); err != nil {
+		httputil.RespondError(w, "Catalog entry not found", err, http.StatusNotFound)
+		return protocol.RegistryEntry{}, false, false
+	}
+	if trustTier == 0 {
+		httputil.RespondError(w, "untrusted entry, installation rejected", nil, http.StatusForbidden)
+		return protocol.RegistryEntry{}, false, false
+	}
+	var entry protocol.RegistryEntry
+	if err := json.Unmarshal([]byte(payload), &entry); err != nil {
+		httputil.RespondError(w, "malformed catalog entry", nil, http.StatusInternalServerError)
+		return protocol.RegistryEntry{}, false, false
+	}
+	return entry, false, true
+}
+
+func (h *PluginHandler) installApproved(bgCtx context.Context, upstreamReq marketplace.CatalogInstallRequest, entry protocol.RegistryEntry, req protocol.PluginInstallRequest, now, authPrincipal string) error {
+	var err error
+	extID := upstreamReq.ExtensionID
+	if marketplace.IsBuiltinMCPRegistryCatalogID(req.CatalogID) {
+		if err := h.persistBuiltinRegistryCatalogEntry(bgCtx, entry); err != nil {
+			return err
+		}
+	}
+	if len(entry.Upstream) > 0 {
+		upstreamReq.BypassAuth = true
+		_, err = h.Catalog.Install(bgCtx, upstreamReq)
+		if err == nil {
+			h.triggerAutoDraftForEntry(authPrincipal, entrySourceKey(entry.MarketplaceID), req.CatalogID)
+		}
+	} else {
+		switch entry.Type {
+		case "mcp", "":
+			_, err = h.internalInstallMCP(bgCtx, extID, &entry, req, now, true, authPrincipal)
+		default: // skill | plugin | app
+			_, err = h.internalInstallGeneric(bgCtx, extID, &entry, req, now, true, authPrincipal)
+		}
+	}
+	return err
 }

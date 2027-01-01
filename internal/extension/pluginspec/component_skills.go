@@ -35,6 +35,9 @@ func loadSkills(root, pluginName string, docs []manifestDoc, ds *diagnostics) []
 				ds.errorf("skill", doc.path, rule, "skills path %q: %v", rel, err)
 				continue
 			}
+			if doc.format == FormatWorkBuddy && filepath.Base(abs) == "SKILL.md" {
+				abs = filepath.Dir(abs)
+			}
 			scanDirs = append(scanDirs, abs)
 		}
 	}

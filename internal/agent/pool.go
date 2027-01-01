@@ -360,6 +360,13 @@ func applyHeadlessOptions(agent protocol.AgentController, opt *types.HeadlessOpt
 func (p *Pool) consumeHeadlessStream(stream <-chan types.AgentStreamEvent, opt *types.HeadlessOptions) (string, error) {
 	var finalOutput string
 	for ev := range stream {
+		// 子任务事件只供观察；其错误和完成状态由黑板汇总后交给主理人处理。
+		if ev.IsNested {
+			if opt.EventCallback != nil {
+				opt.EventCallback(ev)
+			}
+			continue
+		}
 		if ev.Type == types.AgentStreamEventError {
 			if p.killGate != nil {
 				p.killGate.ReportError()

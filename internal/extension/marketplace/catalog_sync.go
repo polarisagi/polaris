@@ -3,6 +3,7 @@ package marketplace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -53,12 +54,15 @@ func (s *CatalogSync) Sync(ctx context.Context, mp protocol.Marketplace, localOn
 		}
 		e.Publisher = firstNonEmpty(e.Publisher, mp.Publisher)
 		e.TrustTier = mp.TrustTier
+		if len(e.Upstream) > 0 {
+			e.TrustTier = min(mp.TrustTier, int(types.TrustCommunity))
+		}
 		payload, err := json.Marshal(e)
 		if err != nil {
 			return nil, apperr.Wrap(apperr.CodeInternal, "CatalogSync: marshal "+e.ID, err)
 		}
 		rows = append(rows, types.ExtCatalogRow{ID: e.ID, MarketplaceID: mp.ID, Type: e.Type, Name: e.Name,
-			Description: e.Description, Publisher: e.Publisher, TrustTier: mp.TrustTier, URL: e.URL, Version: e.Version,
+			Description: e.Description, Publisher: e.Publisher, TrustTier: e.TrustTier, URL: e.URL, Version: e.Version,
 			Payload: string(payload)})
 	}
 	if _, err := s.extRepo.ReplaceMarketplaceCatalog(ctx, mp.ID, rows); err != nil {
@@ -81,8 +85,15 @@ func (s *CatalogSync) entries(ctx context.Context, mp protocol.Marketplace, loca
 	var entries []protocol.RegistryEntry
 	if mp.Type == "skill" {
 		entries = skillEntries(mp, root)
-	} else if entries, err = pluginEntries(mp, root, fromURL); err != nil {
+	} else if entries, err = pluginEntries(mp, root, fromURL); err != nil && (mp.ID != officialID || !noLocalManifest(root)) {
 		return nil, err
+	}
+	if mp.ID == officialID {
+		entries, err = s.officialEntries(ctx, root, entries)
+		if err != nil {
+			return nil, err
+		}
+
 	}
 	if err := s.applyTrustedPolicy(entries, mp); err != nil {
 		return nil, err
@@ -97,6 +108,12 @@ func (s *CatalogSync) entries(ctx context.Context, mp protocol.Marketplace, loca
 }
 
 func (s *CatalogSync) validateTrustedIdentity(mp protocol.Marketplace) error {
+	if mp.ID == officialID && (mp.Type != "plugin" || mp.RepoURL != officialURL) {
+		return apperr.New(apperr.CodeForbidden, "invalid official marketplace identity")
+	}
+	if mp.ID == BuiltinMCPRegistryID && (mp.Type != "mcp" || normalizeRegistryBaseURL(mp.RepoURL) != BuiltinMCPRegistryURL) {
+		return apperr.New(apperr.CodeForbidden, "invalid builtin MCP Registry identity")
+	}
 	configured, ok := s.trusted[mp.ID]
 	if !ok {
 		if mp.ID == KnowledgeWorkPluginsMarketplaceID {
@@ -111,6 +128,10 @@ func (s *CatalogSync) validateTrustedIdentity(mp protocol.Marketplace) error {
 }
 
 func (s *CatalogSync) mcpEntries(ctx context.Context, mp protocol.Marketplace, localOnly bool) ([]protocol.RegistryEntry, error) {
+	// 内置官方 MCP Registry 改为按需联网搜索，禁止任何同步路径拉取全量列表。
+	if IsBuiltinMCPRegistry(mp) {
+		return nil, ErrBuiltinRegistrySearchOnly
+	}
 	if localOnly || s.registry == nil {
 		return nil, apperr.New(apperr.CodeUnimplemented, "CatalogSync: MCP registry unavailable")
 	}
@@ -121,6 +142,22 @@ func (s *CatalogSync) mcpEntries(ctx context.Context, mp protocol.Marketplace, l
 		entries[i].BrowseKinds = []string{"connector"}
 	}
 	return entries, err
+}
+
+// SearchPage 向内置官方 MCP Registry 发起按需单页搜索（只读，不落库）。
+func (s *CatalogSync) SearchPage(ctx context.Context, query, cursor string, limit int) (RegistrySearchPage, error) {
+	if s.registry == nil {
+		return RegistrySearchPage{}, apperr.New(apperr.CodeServiceUnavailable, "CatalogSync: MCP registry client unavailable")
+	}
+	return s.registry.SearchPage(ctx, query, cursor, limit)
+}
+
+// ResolveServerVersion 向内置官方 MCP Registry 精确复核单个服务器版本（安装前复核）。
+func (s *CatalogSync) ResolveServerVersion(ctx context.Context, serverName, version string) (protocol.RegistryEntry, error) {
+	if s.registry == nil {
+		return protocol.RegistryEntry{}, apperr.New(apperr.CodeServiceUnavailable, "CatalogSync: MCP registry client unavailable")
+	}
+	return s.registry.ResolveServerVersion(ctx, serverName, version)
 }
 
 func (s *CatalogSync) applyTrustedPolicy(entries []protocol.RegistryEntry, mp protocol.Marketplace) error {
@@ -143,6 +180,10 @@ func (s *CatalogSync) applyTrustedPolicy(entries []protocol.RegistryEntry, mp pr
 	for i := range entries {
 		if trustedEntryPolicy(configured, entries[i].ID) {
 			entries[i].ComponentPolicy = configured.ComponentPolicy
+			if configured.ComponentPolicy == ComponentPolicySkillsOnly {
+				entries[i].Workbench, entries[i].Experts = nil, nil
+				entries[i].BrowseKinds = []string{"skill"}
+			}
 		}
 		for oldID, targetID := range configured.CatalogAliases {
 			if targetID == entries[i].ID {
@@ -274,25 +315,39 @@ func resolvedPathWithinRoot(root, path string) bool {
 	return err == nil && !filepath.IsAbs(evalRel) && !pathEscapesRoot(evalRel)
 }
 
-func packageBrowseKinds(root string, e pluginspec.MarketplaceEntry) []string {
+func packageBrowseKinds(root string, e pluginspec.MarketplaceEntry, preview *protocol.RegistryEntry) []string {
 	pkgDir, rel, ok := safePackagePath(root, e.Source.Path)
 	if !ok {
 		return []string{"plugin"}
 	}
 	dir, _, _ := strings.Cut(rel, "/")
-	// 专用角色目录不应回落到普通插件列表。
-	if dir == "experts" || dir == "teams" {
-		return nil
-	}
 	p, err := pluginspec.Load(pkgDir, pluginspec.LoadOptions{Entry: &e, FallbackName: e.Name})
+	special := dir == "agents" || dir == "experts" || dir == "teams" || dir == "workbenches"
 	if err != nil {
+		if special {
+			return nil
+		}
 		slog.Warn("marketplace: failed to classify package", "package", e.Name, "err", err)
 		if dir == "mcp" {
 			return []string{"connector"}
 		}
 		return []string{"plugin"}
 	}
+	preview.Workbench, preview.Experts = p.Workbench, p.Experts
+	return manifestBrowseKinds(p, dir, special)
+}
+
+func manifestBrowseKinds(p *pluginspec.Plugin, dir string, special bool) []string {
 	var kinds []string
+	if p.Workbench != nil {
+		kinds = append(kinds, "workbench")
+	}
+	if len(p.Experts) > 0 {
+		kinds = append(kinds, "expert")
+	}
+	if special || p.Workbench != nil {
+		return kinds
+	}
 	if dir == "mcp" || (len(p.MCPServers) > 0 && len(p.Skills) == 0 && len(p.Channels) == 0) {
 		kinds = append(kinds, "connector")
 	}
@@ -327,9 +382,10 @@ func pluginEntries(mp protocol.Marketplace, root string, fromURL bool) ([]protoc
 		if err != nil {
 			return nil, apperr.Wrap(apperr.CodeInternal, "CatalogSync: marshal entry", err)
 		}
+		var preview protocol.RegistryEntry
 		browseKinds := []string{"plugin"}
 		if !fromURL && (e.Source.Type == pluginspec.SourceGitSubdir || e.Source.Type == pluginspec.SourceRelative) {
-			browseKinds = packageBrowseKinds(root, e)
+			browseKinds = packageBrowseKinds(root, e, &preview)
 			if len(browseKinds) == 0 {
 				continue
 			}
@@ -348,6 +404,8 @@ func pluginEntries(mp protocol.Marketplace, root string, fromURL bool) ([]protoc
 			Entry:           raw,
 			AllowCrossDeps:  m.AllowCrossMarketplaceDeps,
 			BrowseKinds:     browseKinds,
+			Workbench:       preview.Workbench,
+			Experts:         preview.Experts,
 		})
 	}
 	return out, nil
@@ -387,4 +445,26 @@ func skillEntries(mp protocol.Marketplace, root string) []protocol.RegistryEntry
 		slog.Warn("marketplace: skill scan failed", "marketplace", mp.ID, "err", walkErr)
 	}
 	return out
+}
+
+func (s *CatalogSync) officialEntries(ctx context.Context, root string, entries []protocol.RegistryEntry) ([]protocol.RegistryEntry, error) {
+	combined, loadErr := s.mergeUpstreams(root, entries)
+	if loadErr == nil {
+		entries = combined
+	} else {
+		// 尚未发布 V2 时允许首次同步本地市场；已有 V2 快照时阻止整表替换。
+		if !errors.Is(loadErr, os.ErrNotExist) || len(entries) == 0 {
+			return nil, loadErr
+		}
+		prior, readErr := s.extRepo.SearchCatalog(ctx, "", -1)
+		if readErr != nil {
+			return nil, apperr.Wrap(apperr.CodeInternal, "read previous catalog", readErr)
+		}
+		for _, r := range prior {
+			if r.MarketplaceID == officialID && strings.Contains(r.Payload, `"upstream":`) {
+				return nil, loadErr
+			}
+		}
+	}
+	return entries, nil
 }

@@ -159,3 +159,20 @@ func TestHandleFSMErrorUsesKnownCodeAndSafeMessage(t *testing.T) {
 		t.Fatalf("Event.Err must retain only a cause-free safe error: %#v", ev.Err)
 	}
 }
+
+func TestNestedFailureKeepsLeadActive(t *testing.T) {
+	o := new(orchestrator)
+	sink := new(fakeSink)
+	var reply, window []byte
+	var failure string
+	var views []string
+	var code apperr.Code
+	for _, ev := range []types.AgentStreamEvent{
+		{IsNested: true, Type: types.AgentStreamEventError, Content: "internal", ChildAgentRole: "reader"},
+		{IsNested: true, Type: types.AgentStreamEventStatus, Content: "task_done"},
+	} {
+		require.False(t, o.handleFSMEvent(t.Context(), sink, "s", ev, nil, &reply, &failure, &code, &window, 64, &views))
+	}
+	require.Empty(t, failure)
+	require.Empty(t, code)
+}

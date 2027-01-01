@@ -270,6 +270,7 @@ test('experts.start creates session from chat and prevents stale response overwr
 test('plugins store section switching keeps filter valid and isolates catalog controls', async () => {
   const fs = await import('node:fs')
   const vm = await import('node:vm')
+  const { LOCAL_TAXONOMY, PURPOSE_DEFS, resolveLocalFacetLabel } = await import('./catalog_purposes.mjs')
 
   const pluginsCode = fs.readFileSync(new URL('./store/plugins.js', import.meta.url), 'utf8')
     .replace(/^import .*\n/gm, '')
@@ -288,6 +289,9 @@ test('plugins store section switching keeps filter valid and isolates catalog co
         return {}
       }
     },
+    LOCAL_TAXONOMY,
+    PURPOSE_DEFS,
+    resolveLocalFacetLabel,
     authHeaders: () => ({}),
     readHTTPError: async () => null,
     readHTTPErrorMessage: async () => 'err',
@@ -297,16 +301,19 @@ test('plugins store section switching keeps filter valid and isolates catalog co
 
   vm.runInContext(pluginsCode, ctx)
 
-  assert.equal(storeInstance.section, 'plugin')
-  assert.equal(storeInstance.filter, 'plugin')
+  assert.equal(storeInstance.section, 'workbench')
+  assert.equal(storeInstance.filter, 'workbench')
   const sections = []
   storeInstance.load = () => sections.push(storeInstance.section)
   for (const section of ['expert', 'team', 'mcp', 'skill', 'marketplace', 'plugin']) {
     storeInstance.setSection(section)
     assert.equal(storeInstance.filter, storeInstance.section)
   }
-  assert.deepEqual(sections, ['mcp', 'skill', 'marketplace', 'plugin'])
+  assert.deepEqual(sections, ['expert', 'expert', 'mcp', 'skill', 'marketplace', 'plugin'])
   assert.equal(loadedExperts, false)
   const page = fs.readFileSync(new URL('../pages/plugins.html', import.meta.url), 'utf8')
-  assert.doesNotMatch(page, /expert|team|专家/i)
+  assert.deepEqual([...page.matchAll(/role="tab".*?setSection\('([a-z]+)'\)/g)].map(m => m[1]),
+    ['workbench', 'expert', 'plugin', 'skill', 'mcp', 'marketplace'])
+  storeInstance.setSection('team')
+  assert.equal(storeInstance.role, 'team')
 })

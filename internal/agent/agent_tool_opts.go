@@ -57,28 +57,35 @@ func (a *Agent) toolInferOptions(ctx context.Context, state types.AgentState, un
 	toolCtx := context.WithValue(ctx, protocol.CtxTaskIDKey{}, a.sCtx.SessionID)
 	schemas := cata.Schemas(toolCtx, types.TrustCommunity)
 	if state == types.AgentStateLoop {
-		filtered := make([]types.ToolSchema, 0, len(schemas)+2)
-		for _, s := range schemas {
-			if s.Name != "spawn_planner" {
-				filtered = append(filtered, s)
-			}
-		}
-		filtered = append(filtered, codeActToolSchema())
-		var completion string
-		if a.sCtx != nil {
-			a.sCtx.Mu.RLock()
-			completion = a.sCtx.LoopCompletion
-			a.sCtx.Mu.RUnlock()
-		}
-		if completion == "" {
-			completion = config.CurrentThresholds().M4Kernel.LoopCompletion
-		}
-		if completion == "explicit" {
-			filtered = append(filtered, finishToolSchema())
-		}
-		schemas = filtered
+		schemas = a.loopToolSchemas(schemas)
 	}
 	return toolOptionsFor(schemas, forbid)
+}
+
+func (a *Agent) loopToolSchemas(schemas []types.ToolSchema) []types.ToolSchema {
+	filtered := make([]types.ToolSchema, 0, len(schemas)+2)
+	for _, s := range schemas {
+		if s.Name != "spawn_planner" {
+			filtered = append(filtered, s)
+		}
+	}
+	// 只读成员和未获代码执行权限的成员不应收到不可用的虚拟工具。
+	if p := a.agentProfile(); p == nil || (!p.ReadOnly && a.profileTools.Load().Permits("code_act", types.ToolBuiltin)) {
+		filtered = append(filtered, codeActToolSchema())
+	}
+	var completion string
+	if a.sCtx != nil {
+		a.sCtx.Mu.RLock()
+		completion = a.sCtx.LoopCompletion
+		a.sCtx.Mu.RUnlock()
+	}
+	if completion == "" {
+		completion = config.CurrentThresholds().M4Kernel.LoopCompletion
+	}
+	if completion == "explicit" {
+		filtered = append(filtered, finishToolSchema())
+	}
+	return filtered
 }
 
 // finishToolSchema 返回下发给模型的 finish 工具定义（R3-07 / WP2）。

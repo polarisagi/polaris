@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/polarisagi/polaris/internal/protocol"
 	"github.com/polarisagi/polaris/pkg/apperr"
 )
 
@@ -15,8 +16,9 @@ var agentPluginsNamePattern = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
 
 // Plugin 归一化插件：三种清单 + 默认布局合并后的唯一内部模型（ADR-0103 决策二）。
 type Plugin struct {
-	Root    string           `json:"root"`
-	Formats []ManifestFormat `json:"formats"`
+	UpstreamDigest string           `json:"upstream_digest,omitempty"`
+	Root           string           `json:"root"`
+	Formats        []ManifestFormat `json:"formats"`
 
 	Name           string          `json:"name"`
 	DisplayName    string          `json:"display_name,omitempty"`
@@ -32,6 +34,7 @@ type Plugin struct {
 
 	Skills         []*Skill               `json:"skills,omitempty"` // 含由 commands 转换的技能
 	Agents         []AgentFile            `json:"agents,omitempty"`
+	Workbench      *protocol.Workbench    `json:"workbench,omitempty"`
 	Experts        []Expert               `json:"experts,omitempty"`
 	Hooks          []HookSource           `json:"hooks,omitempty"`
 	MCPServers     []MCPServer            `json:"mcp_servers,omitempty"`
@@ -71,7 +74,25 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	if err != nil {
 		return nil, apperr.Wrap(apperr.CodeInvalidInput, "pluginspec.Load", err)
 	}
+	format, path := nativeLayout(abs)
+	if format == "doubao" {
+		return loadDoubao(abs)
+	}
+	if format == FormatWorkBuddy {
+		return loadBuddy(abs, path)
+	}
+	return loadStandard(abs, opts)
+}
+
+func loadStandard(abs string, opts LoadOptions) (*Plugin, error) {
 	var ds diagnostics
+	if present(abs, "plugin.json") && present(abs, ".codebuddy-plugin/plugin.json") {
+		var keys map[string]json.RawMessage
+		if readLocalJSON(abs, "plugin.json", &keys) != nil {
+			return nil, ErrInvalidPlugin
+		}
+		ds.warnf("manifest", abs, RuleManifestOverlay, "root manifest overrides WorkBuddy")
+	}
 	docs, err := applyMarketplaceEntry(readManifests(abs, &ds), opts.Entry, &ds)
 	if err != nil {
 		return nil, err
@@ -93,6 +114,11 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	}
 	loadComponents(p, docs, opts, &ds)
 	applyEntryDisplay(p, opts.Entry)
+	if opts.Entry != nil {
+		for i := range p.Experts {
+			p.Experts[i].Aliases = opts.Entry.ExpertAliases[p.Experts[i].ID]
+		}
+	}
 	p.Diagnostics = ds
 	if len(docs) == 0 && p.isEmpty() {
 		return nil, apperr.Wrap(apperr.CodeInvalidInput, "pluginspec.Load: "+abs, ErrNotAPlugin)
@@ -104,6 +130,7 @@ func loadComponents(p *Plugin, docs []manifestDoc, opts LoadOptions, ds *diagnos
 	p.Skills = loadSkills(p.Root, p.Name, docs, ds)
 	p.Skills = append(p.Skills, loadCommands(p.Root, docs, ds)...)
 	p.Agents = loadAgents(p.Root, docs, ds)
+	p.Workbench = loadWorkbench(docs, ds)
 	p.Experts = loadExperts(docs, p.Agents, ds)
 	p.Hooks = loadHooks(p.Root, docs, ds)
 	var bundleOptions []UserConfigOption
@@ -120,7 +147,7 @@ func loadComponents(p *Plugin, docs []manifestDoc, opts LoadOptions, ds *diagnos
 }
 
 func (p *Plugin) isEmpty() bool {
-	return len(p.Skills) == 0 && len(p.Agents) == 0 && len(p.Experts) == 0 && len(p.Hooks) == 0 && len(p.MCPServers) == 0 && len(p.Apps) == 0 && len(p.ScheduledTasks) == 0
+	return p.Workbench == nil && len(p.Skills) == 0 && len(p.Agents) == 0 && len(p.Experts) == 0 && len(p.Hooks) == 0 && len(p.MCPServers) == 0 && len(p.Apps) == 0 && len(p.ScheduledTasks) == 0
 }
 
 // HasErrors 是否存在组件级错误（UI 展示用；不影响其余组件的加载）。

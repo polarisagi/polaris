@@ -81,12 +81,12 @@ func (a *Agent) visibleCatalog() catalog.Catalog {
 		deny := append(append([]string(nil), p.DisallowedTools...), delegationTools()...)
 		view = catalog.Restrict(a.catalog, catalog.NewToolRestriction(p.Tools, deny))
 	}
-	if p.ReadOnly || !p.AllowDelegation {
+	if p.ReadOnly || !p.AllowDelegation || len(p.AllowedAgentTargets) > 0 {
 		// 只读角色看不到写类工具、禁止委派的角色看不到 MCP 委派通道（mcp__<peer>__a2a_delegate 等）：
 		// 否则模型照样规划出 bash 之类的节点，在 S_VALIDATE 撞上污点闸门转成本机 HITL——对端
 		// 节点委派来的任务会把审批弹给本机用户（ADR-0111 双实例实测发现）。
 		view = catalog.Filter(view, func(e protocol.CatalogEntry) bool {
-			if !p.AllowDelegation && isDelegationTool(e.Name) {
+			if forbidsDelegationTool(p, e.Name) {
 				return false
 			}
 			return !p.ReadOnly || !writesState(e.Name, types.Tool{Name: e.Name, Source: e.Source, Capability: e.Capability}, true)
@@ -119,7 +119,7 @@ func (a *Agent) checkProfileTool(toolName, delegateTarget string) error {
 	tool, known := a.toolMeta(toolName)
 	var reason string
 	switch {
-	case !p.AllowDelegation && isDelegationTool(toolName):
+	case forbidsDelegationTool(p, toolName):
 		reason = "subagents cannot delegate to other agents"
 	case !a.profileTools.Load().Permits(toolName, tool.Source):
 		reason = "tool is not in this agent's tool list"
@@ -147,6 +147,14 @@ func (a *Agent) checkPlanAgainstProfile(plan *protocol.DAGPlan) error {
 		}
 	}
 	return nil
+}
+
+// 固定成员名单只允许可逐项检查目标的委派路径。
+func forbidsDelegationTool(p *types.AgentProfileSpec, name string) bool {
+	if !p.AllowDelegation {
+		return isDelegationTool(name)
+	}
+	return len(p.AllowedAgentTargets) > 0 && (isMCPDelegationTool(name) || name == "spawn_planner")
 }
 
 func isDelegationTool(name string) bool {

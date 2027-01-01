@@ -202,6 +202,8 @@ ExtensionRepository interface {
 	SearchCatalog(ctx context.Context, query string, limit int) ([]types.ExtCatalogRow, error)
 	ListCatalogByIDs(ctx context.Context, ids []string) ([]types.ExtCatalogRow, error)
 	ReplaceMarketplaceCatalog(ctx context.Context, marketplaceID string, entries []types.ExtCatalogRow) (int, error)
+	// UpsertCatalogEntry 单条写入或更新目录缓存（用于按需外部注册表选中安装，禁止整源替换）。
+	UpsertCatalogEntry(ctx context.Context, row types.ExtCatalogRow) error
 	DeleteOrphanCatalogEntries(ctx context.Context, activeMarketplaceIDs []any) error
 	SeedMarketplace(ctx context.Context, row Marketplace) error
 	CreateMarketplace(ctx context.Context, row Marketplace) error
@@ -230,6 +232,32 @@ ExtensionRepository interface {
 	FindDocTranslationTask(ctx context.Context, principalID, catalogID, sourceSHA256, locale, generatorVersion string) (*types.ExtDocTranslationTaskRow, error)
 	UpdateDocTranslationTaskStatus(ctx context.Context, taskID, status, errorCode string, retryAfter int, resultCachePath string) error
 	ListPendingDocTranslationTasks(ctx context.Context, limit int) ([]types.ExtDocTranslationTaskRow, error)
+
+	// extension_user_classifications / enrichment（自建扩展手动分类与可选智能补全，ADR-0123 2027-01-01 复核）
+	UpsertUserClassification(ctx context.Context, row types.ExtUserClassificationRow) error
+	GetUserClassification(ctx context.Context, principalID, catalogID string) (*types.ExtUserClassificationRow, error)
+	ListUserClassifications(ctx context.Context, principalID string) (map[string]types.ExtUserClassificationRow, error)
+	DeleteUserClassification(ctx context.Context, principalID, catalogID string) error
+
+	UpsertEnrichmentPolicy(ctx context.Context, row types.ExtEnrichmentPolicyRow) error
+	GetEnrichmentPolicy(ctx context.Context, principalID, sourceKey string) (*types.ExtEnrichmentPolicyRow, error)
+
+	// ClaimEnrichmentDraft 原子认领同键任务：同键有在途任务时返回它（created=false，不新建、不计费）；
+	// 非强刷且已有 ready/adopted 结果时复用；否则插入新一轮（created=true）。
+	ClaimEnrichmentDraft(ctx context.Context, row types.ExtEnrichmentDraftRow, force bool) (*types.ExtEnrichmentDraftRow, bool, error)
+	GetEnrichmentDraft(ctx context.Context, draftID string) (*types.ExtEnrichmentDraftRow, error)
+	ListEnrichmentDraftsByCatalog(ctx context.Context, principalID, catalogID string, limit int) ([]types.ExtEnrichmentDraftRow, error)
+	// TransitionEnrichmentDraft 条件更新：仅当当前状态属于 from 时写入并返回 true；0 行受影响返回 false（迟到写回被拒）。
+	TransitionEnrichmentDraft(ctx context.Context, row types.ExtEnrichmentDraftRow, from ...string) (bool, error)
+	// ExpireStaleEnrichmentDrafts 把同主体同条目内容已变化的未终态草稿置为 expired，返回被置过期的 ID。
+	ExpireStaleEnrichmentDrafts(ctx context.Context, principalID, catalogID, keepContentHash string) ([]string, error)
+	// FailInterruptedEnrichmentDrafts 进程重启后把残留的 queued/running 置为 failed(interrupted)，不自动重发。
+	FailInterruptedEnrichmentDrafts(ctx context.Context) (int, error)
+	// AdoptEnrichmentDraft 单事务：草稿 ready→adopted（条件更新）+ 写分类覆盖 + 写私有正文；任一失败整体回滚。
+	AdoptEnrichmentDraft(ctx context.Context, draftID string, cls types.ExtUserClassificationRow, doc *types.ExtUserDocRow) error
+	// ApplyClassificationUndo 单事务撤销：restore 为空则删除分类覆盖；touchDoc 时先删私有正文再按 restoreDoc 回填。
+	ApplyClassificationUndo(ctx context.Context, principalID, catalogID string, restore *types.ExtUserClassificationRow, touchDoc bool, restoreDoc *types.ExtUserDocRow) error
+	GetUserDoc(ctx context.Context, principalID, catalogID string) (*types.ExtUserDocRow, error)
 
 	// plugins
 	UpsertPlugin(ctx context.Context, row types.PluginRow) error

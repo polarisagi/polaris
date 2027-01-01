@@ -446,3 +446,7 @@ func TestPublicReadmeBaseUsesVerifiedCommit(t *testing.T) {
 		t.Fatalf("mutable or unverified revision accepted: %s", got)
 	}
 }
+
+func (r *testDocRepo) GetUserDoc(_ context.Context, _, _ string) (*types.ExtUserDocRow, error) {
+	return nil, nil
+}

@@ -4,26 +4,40 @@
     <!-- Page Header & Filters -->
     <div class="mb-6 border-b border-base-300 pb-4">
       <h2 class="sr-only" x-text="$store.i18n.t('plugins_title')"></h2>
-      <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-col gap-3">
         <div role="tablist" class="tabs tabs-boxed flex-wrap h-auto" :aria-label="$store.i18n.t('plugins_type_tabs')">
-          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'plugin' }" @click="$store.plugins.setSection('plugin')" x-text="'📦 ' + $store.i18n.t('plugins_tab_plugin')"></a>
-          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'skill' }" @click="$store.plugins.setSection('skill')" x-text="'⚡ ' + $store.i18n.t('plugins_tab_skill')"></a>
-          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'mcp' }" @click="$store.plugins.setSection('mcp')" x-text="'🔌 ' + $store.i18n.t('plugins_tab_mcp')"></a>
-          <a role="tab" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'marketplace' }" @click="$store.plugins.setSection('marketplace')" x-text="'🛒 ' + $store.i18n.t('plugins_tab_marketplace')"></a>
+          <a role="tab" tabindex="0" @keydown.enter="$el.click()" :aria-selected="$store.plugins.section === 'workbench'" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'workbench' }" @click="$store.plugins.setSection('workbench')" x-text="'🗂️ ' + $store.i18n.t('plugins_tab_workbench')"></a>
+          <a role="tab" tabindex="0" @keydown.enter="$el.click()" :aria-selected="$store.plugins.section === 'expert'" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'expert' }" @click="$store.plugins.setSection('expert')" x-text="'👥 ' + $store.i18n.t('plugins_tab_expert')"></a>
+          <a role="tab" tabindex="0" @keydown.enter="$el.click()" :aria-selected="$store.plugins.section === 'plugin'" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'plugin' }" @click="$store.plugins.setSection('plugin')" x-text="'📦 ' + $store.i18n.t('plugins_tab_plugin')"></a>
+          <a role="tab" tabindex="0" @keydown.enter="$el.click()" :aria-selected="$store.plugins.section === 'skill'" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'skill' }" @click="$store.plugins.setSection('skill')" x-text="'⚡ ' + $store.i18n.t('plugins_tab_skill')"></a>
+          <a role="tab" tabindex="0" @keydown.enter="$el.click()" :aria-selected="$store.plugins.section === 'mcp'" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'mcp' }" @click="$store.plugins.setSection('mcp')" x-text="'🔌 ' + $store.i18n.t('plugins_tab_mcp')"></a>
+          <a role="tab" tabindex="0" @keydown.enter="$el.click()" :aria-selected="$store.plugins.section === 'marketplace'" class="tab text-base font-medium" :class="{ 'tab-active font-bold': $store.plugins.section === 'marketplace' }" @click="$store.plugins.setSection('marketplace')" x-text="'🛒 ' + $store.i18n.t('plugins_tab_marketplace')"></a>
         </div>
 
-        <!-- 目录类子页（插件/技能/连接器/市场）控制区 -->
+        <!-- 各子页共用第二行，操作按钮数量变化时搜索框仍左对齐。 -->
         <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <label for="store-plugins-search" class="input input-bordered input-sm flex items-center gap-2 w-full sm:w-52">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" class="w-4 h-4 opacity-70"><path fill-rule="evenodd" d="M9.965 11.026a5 5 0 1 1 1.06-1.06l2.755 2.754a.75.75 0 1 1-1.06 1.06l-2.755-2.754ZM10.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z" clip-rule="evenodd" /></svg>
-            <input id="store-plugins-search" name="store-plugins-search" type="search" class="grow" :placeholder="$store.plugins.filter === 'marketplace' ? $store.i18n.t('plugins_search_marketplace') : `${$store.i18n.t('plugins_search_prefix')}${$store.plugins.typeLabel($store.plugins.filter)}...`" x-model="$store.plugins.search" @input="$store.plugins.resetVisible()" />
-          </label>
-          <button x-show="$store.plugins.filter !== 'marketplace'" class="btn btn-sm btn-outline" :class="{ 'btn-active': $store.plugins.status === 'installed' }"
+          <div class="flex items-center gap-1.5 w-full sm:w-auto" :class="{ 'max-sm:flex-1 min-w-0': $store.plugins.discovery }">
+            <label for="store-plugins-search" class="input input-sm border-2 border-base-content/40 focus-within:border-primary flex items-center gap-2 flex-1 sm:w-56" :class="{ 'sm:w-72': $store.plugins.isExternalRegistryMode }">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="0.35" class="w-4 h-4 opacity-75 shrink-0"><path fill-rule="evenodd" d="M9.965 11.026a5 5 0 1 1 1.06-1.06l2.755 2.754a.75.75 0 1 1-1.06 1.06l-2.755-2.754ZM10.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z" clip-rule="evenodd" /></svg>
+              <input id="store-plugins-search" name="store-plugins-search" type="search" class="grow min-w-0 placeholder:text-base-content/65"
+                     :placeholder="$store.plugins.isExternalRegistryMode ? $store.i18n.t('connectors_registry_search_placeholder') : ($store.plugins.filter === 'marketplace' ? $store.i18n.t('plugins_search_marketplace') : `${$store.i18n.t('plugins_search_prefix')}${$store.plugins.typeLabel($store.plugins.filter)}...`)"
+                     x-model="$store.plugins.search"
+                     @input="$store.plugins.onSearchInput()"
+                     @keydown.enter.prevent="$store.plugins.submitSearch()" />
+            </label>
+            <button x-show="$store.plugins.isExternalRegistryMode" type="button" class="btn btn-sm btn-primary shrink-0"
+                    :disabled="$store.plugins.registryLoading"
+                    @click="$store.plugins.submitSearch()">
+              <span x-show="$store.plugins.registryLoading" class="loading loading-spinner loading-xs"></span>
+              <span x-text="$store.i18n.t('connectors_registry_search_btn')"></span>
+            </button>
+          </div>
+          <button x-show="!$store.plugins.discovery && $store.plugins.filter !== 'marketplace' && !$store.plugins.isExternalRegistryMode" class="btn btn-sm btn-outline" :class="{ 'btn-active': $store.plugins.status === 'installed' }"
                   :aria-pressed="$store.plugins.status === 'installed'" @click="$store.plugins.setStatus($store.plugins.status === 'installed' ? '' : 'installed')">
             <span x-text="$store.i18n.t('plugins_installed')"></span>
             <span class="badge badge-sm" :class="$store.plugins.catalog.some(e => e.installed) ? 'badge-success' : 'badge-ghost'" x-text="$store.plugins.catalog.filter(e => e.installed).length"></span>
           </button>
-          <button class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90 border-transparent" @click="$store.plugins.openCreateModal()" x-text="`+ ${$store.plugins.filter === 'marketplace' ? $store.i18n.t('plugins_btn_add_market') : $store.i18n.t('plugins_btn_create')}`"></button>
+          <button x-show="!$store.plugins.discovery" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90 border-transparent" @click="$store.plugins.openCreateModal()" x-text="`+ ${$store.plugins.filter === 'marketplace' ? $store.i18n.t('plugins_btn_add_market') : $store.i18n.t('plugins_btn_create')}`"></button>
           <details class="dropdown dropdown-end shrink-0" @click.outside="$el.open = false" @click.capture="$event.target.closest('li') && ($el.open = false)">
             <summary class="btn btn-sm btn-ghost btn-square" :aria-label="$store.i18n.t('ui_manage')" :title="$store.i18n.t('ui_manage')">⋯</summary>
             <ul class="dropdown-content menu z-20 p-1 shadow-lg bg-base-100 rounded-box w-44 border border-base-300">
@@ -35,7 +49,7 @@
                 </button>
               </li>
               <li>
-                <button type="button" @click="$store.plugins.syncMarketplaces($store.plugins.filter !== 'marketplace')" :disabled="$store.plugins.syncing">
+                <button type="button" @click="$store.plugins.syncMarketplaces(!$store.plugins.discovery && $store.plugins.filter !== 'marketplace')" :disabled="$store.plugins.syncing">
                   <span x-show="$store.plugins.syncing" class="loading loading-spinner loading-xs"></span>
                   <span x-show="!$store.plugins.syncing">↻</span>
                   <span x-text="$store.i18n.t('plugins_btn_sync')"></span>
@@ -54,7 +68,116 @@
     </div>
 
     <!-- Content Area -->
-    <div class="relative min-h-[400px]">
+    <section x-show="$store.plugins.discovery" class="space-y-5">
+      <div x-show="$store.plugins.section === 'expert'" class="flex gap-2">
+        <template x-for="kind in ['', 'agent', 'team']">
+          <button class="btn btn-sm rounded-full" :class="kind === $store.plugins.role ? 'btn-primary' : 'btn-ghost'"
+                  @click="$store.plugins.role = kind" x-text="$store.i18n.t(kind ? 'wb_' + kind : 'wb_all')"></button>
+        </template>
+      </div>
+      <div x-show="$store.plugins.loading" class="py-16 text-center"><span class="loading loading-spinner text-primary"></span></div>
+      <div x-show="!$store.plugins.loading && ($store.plugins.loadError || ($store.plugins.section === 'expert' && $store.experts.error))" class="alert alert-warning">
+        <span x-text="$store.i18n.t('wb_load_error') + ' · ' + ($store.plugins.loadError || $store.experts.error)"></span>
+        <button class="btn btn-sm" @click="$store.plugins.load()" x-text="$store.i18n.t('ui_retry')"></button>
+      </div>
+      <div x-show="!$store.plugins.loading && !$store.plugins.loadError && !$store.plugins.groups.length" class="text-center py-16 rounded-box bg-base-200/50">
+        <p class="mb-3" x-text="$store.i18n.t($store.plugins.search || $store.plugins.role ? 'wb_none' : 'wb_empty')"></p>
+        <button class="btn btn-sm" x-show="$store.plugins.search || $store.plugins.role" @click="$store.plugins.search = ''; $store.plugins.role = ''" x-text="$store.i18n.t('wb_clear')"></button>
+        <button class="btn btn-sm btn-primary" :disabled="$store.plugins.syncing" @click="$store.plugins.syncMarketplaces()" x-text="$store.i18n.t('plugins_btn_sync')"></button>
+      </div>
+      <template x-for="group in $store.plugins.groups" :key="group.key">
+        <div>
+          <h3 class="font-semibold mb-3 flex items-center gap-2"><span x-text="$store.i18n.t(group.key)"></span><span class="badge badge-sm" x-text="group.items.length"></span></h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+            <template x-for="card in group.items" :key="card.id">
+              <article class="card border border-base-300 bg-base-100 hover:border-primary/40 hover:shadow-sm transition p-5 gap-3 min-w-0 break-words"
+                       x-data="{ expanded: false }">
+                <div class="flex items-center gap-3">
+                  <div class="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+                      <path :d="card.workbench ? 'M3 8h18v12H3z M8 8V4h8v4 M3 13h18 M12 11v4' : 'M5 21v-2a7 6 0 0 1 14 0v2 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0'"></path>
+                    </svg>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <h4 class="font-semibold" x-text="card.workbench?.name || (card.roles.length === 1 && $store.experts.displayName(card.roles[0])) || card.display_name || card.name"></h4>
+                    <span class="badge badge-sm badge-outline" x-show="card.roles.some(r => r.type === 'team')" x-text="$store.i18n.t('wb_team')"></span>
+                  </div>
+                  <button class="btn btn-ghost btn-sm" @click="expanded = !expanded" x-text="$store.i18n.t(expanded ? 'wb_less' : 'plugins_detail')"></button>
+                  <button class="btn btn-sm" x-show="card.upstream && $store.plugins.installing[card.id]" @click="$store.plugins.cancelInstall(card.id)" x-text="$store.i18n.t('wb_cancel')"></button>
+                  <button class="btn btn-sm" x-show="card.row && !card.row.enabled && !card.source_conflict && !card.uninstalling && !$store.plugins.uninstalling[card.id]" @click="$store.plugins.toggleUpstream(card)" x-text="$store.i18n.t('wb_enable')"></button>
+                  <button x-show="!card.installed && !card.uninstalling && !$store.plugins.uninstalling[card.id]" class="btn btn-sm btn-outline rounded-full" :disabled="card.pending || !!$store.plugins.installing[card.id] || (!!card.workbench && card.workbench.version !== 1)"
+                          @click="$store.plugins.tryInstall(card)" x-text="$store.i18n.t(card.pending || $store.plugins.installing[card.id] ? 'plugins_installing' : card.failed ? 'ui_retry' : 'plugins_install')"></button>
+                  <span x-show="card.uninstalling || !!$store.plugins.uninstalling[card.id]" class="badge badge-ghost badge-sm gap-1 shrink-0">
+                    <span class="loading loading-spinner loading-xs"></span>
+                    <span x-text="$store.i18n.t('plugins_uninstalling')"></span>
+                  </span>
+                  <button x-show="card.installed && !card.uninstalling && !$store.plugins.uninstalling[card.id]" class="btn btn-primary btn-sm rounded-full" :disabled="!card.row?.enabled || card.source_conflict || (!!card.workbench && card.row?.workbench?.version !== 1)"
+                          @click="card.workbench ? $store.workbench.open(card) : card.roles.length === 1 ? $store.plugins.startRole(card,card.roles[0]) : expanded = true"
+                          x-text="$store.i18n.t(card.roles.length > 1 ? 'wb_choose' : 'wb_use')"></button>
+                  <details x-show="card.installed || card.row" class="dropdown dropdown-end shrink-0" @click.stop @click.outside="$el.open = false" @click.capture="$event.target.closest('li') && ($el.open = false)">
+                    <summary class="btn btn-sm btn-square btn-ghost" :aria-label="$store.i18n.t('ui_manage')" :title="$store.i18n.t('ui_manage')">⋯</summary>
+                    <ul class="dropdown-content menu z-20 p-1 shadow-lg bg-base-100 rounded-box w-44 border border-base-300">
+                      <li>
+                        <button type="button" @click.stop="$store.plugins.onDetail(card)" x-text="$store.i18n.t('plugins_btn_details')"></button>
+                      </li>
+                      <li x-show="card.row && !card.source_conflict">
+                        <button type="button" :disabled="!!$store.plugins.uninstalling[card.id]"
+                                @click.stop="$store.plugins.toggleUpstream(card)"
+                                x-text="$store.i18n.t(card.row?.enabled ? 'plugins_uninstall_disable_action' : 'wb_enable')"></button>
+                      </li>
+                      <li>
+                        <button type="button" class="text-error"
+                                :disabled="card.uninstalling || !!$store.plugins.uninstalling[card.id] || !!$store.plugins.installing[card.id]"
+                                @click.stop="$store.plugins.openUninstallConfirm(card)">
+                          <span x-show="card.uninstalling || $store.plugins.uninstalling[card.id]" class="loading loading-spinner loading-xs"></span>
+                          <span x-show="!card.uninstalling && !$store.plugins.uninstalling[card.id]"
+                                x-text="$store.i18n.t(card.roles.length > 1 || (card.workbench && card.roles.length > 0) ? 'plugins_uninstall_whole_package' : 'plugins_uninstall')"></span>
+                        </button>
+                      </li>
+                    </ul>
+                  </details>
+                </div>
+                <p class="text-sm text-base-content/70" x-text="card.workbench?.description || (card.roles.length === 1 && $store.experts.text(card.roles[0].description)) || card.description"></p>
+                <div class="flex gap-2 flex-wrap" x-show="!!card.workbench">
+                  <template x-for="task in (card.workbench?.tasks || []).slice(0,3)">
+                    <span class="rounded-lg bg-base-200 px-2.5 py-1 text-xs" x-text="task.title"></span>
+                  </template>
+                </div>
+                <p class="text-xs text-base-content/60" x-show="card.roles.length === 1 && card.roles[0]?.type === 'team'" x-text="$store.i18n.t('wb_members') + ' · ' + (card.roles[0]?.members || []).join(' · ')"></p>
+                <div x-show="$store.plugins.uninstallErrors[card.id]" class="alert alert-error py-1.5 px-2.5 text-xs flex items-center justify-between gap-2">
+                  <span class="min-w-0 break-words" x-text="$store.plugins.uninstallErrors[card.id]"></span>
+                  <button type="button" class="btn btn-xs btn-outline shrink-0" :disabled="!!$store.plugins.uninstalling[card.id]"
+                          @click="$store.plugins.openUninstallConfirm(card)" x-text="$store.i18n.t('ui_retry')"></button>
+                </div>
+                <p class="text-warning text-sm" x-show="card.failed && !$store.plugins.uninstallErrors[card.id]" x-text="$store.i18n.t('wb_install_failed')"></p>
+                <p class="text-warning text-sm" x-show="card.source_conflict || (card.installed && !card.row?.enabled) || (card.workbench && card.workbench.version !== 1) || (card.installed && card.workbench && !card.row?.workbench)"
+                   x-text="$store.i18n.t(card.source_conflict ? 'wb_conflict' : card.workbench && card.workbench.version !== 1 ? 'wb_version' : card.row && !card.row.enabled ? 'wb_disabled' : 'wb_unavailable')"></p>
+                <template x-if="expanded">
+                  <div class="border-t border-base-200 pt-3 space-y-3 max-h-80 overflow-auto text-sm">
+                    <div class="flex justify-between items-center gap-2"><span class="text-xs opacity-70 break-all" x-text="card.id"></span>
+                      <button class="btn btn-xs" @click="$store.plugins.onDetail(card)" x-text="$store.i18n.t('plugins_btn_details')"></button>
+                    </div>
+                    <p x-text="card.workbench?.context"></p>
+                    <template x-for="item in card.workbench?.tasks || []">
+                      <div><b x-text="item.title"></b><p class="opacity-70" x-text="item.prompt"></p><small x-text="item.target"></small></div>
+                    </template>
+                    <template x-for="role in card.roles" :key="role.id">
+                      <div>
+                        <button class="btn btn-xs float-right" x-show="card.row?.enabled && !card.source_conflict" @click="$store.plugins.startRole(card,role)" x-text="$store.i18n.t('wb_use')"></button>
+                        <b x-text="$store.experts.displayName(role)"></b>
+                        <p x-text="$store.experts.text(role.description)"></p>
+                        <small x-show="role.type === 'team'" x-text="$store.i18n.t('wb_team') + ' · ' + (role.members || []).join(' · ')"></small>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+              </article>
+            </template>
+          </div>
+        </div>
+      </template>
+    </section>
+    <div x-show="!$store.plugins.discovery" class="relative min-h-[400px]">
       
       <!-- Loading State -->
       <div x-show="$store.plugins.loading" class="flex flex-col items-center justify-center py-20 text-base-content/60 absolute inset-0 z-10 bg-base-100/50 backdrop-blur-sm">
@@ -70,8 +193,8 @@
 
       <!-- 分类与来源筛选（仅非 marketplace 显示） -->
       <div x-show="$store.plugins.filter !== 'marketplace'" class="mb-4 space-y-3">
-        <!-- 连接器来源范围切换：官方精选 vs 外部注册表 -->
-        <div x-show="$store.plugins.section === 'mcp'" class="flex items-center gap-2 mb-2">
+        <!-- 连接器来源范围切换：本地目录 vs 外部注册表 (MCP Registry) -->
+        <div x-show="$store.plugins.section === 'mcp'" class="flex flex-wrap items-center gap-2 mb-2">
           <button type="button" class="btn btn-xs rounded-lg"
                   :class="$store.plugins.connectorScope === 'curated' ? 'btn-primary' : 'btn-ghost border border-base-300'"
                   @click="$store.plugins.setConnectorScope('curated')"
@@ -80,15 +203,32 @@
                   :class="$store.plugins.connectorScope === 'registry' ? 'btn-primary' : 'btn-ghost border border-base-300'"
                   @click="$store.plugins.setConnectorScope('registry')"
                   x-text="$store.i18n.t('connectors_scope_registry')"></button>
-        </div>
-        <div x-show="$store.plugins.section === 'mcp' && $store.plugins.connectorScope === 'registry'"
-             class="alert alert-info py-2 px-3 text-xs mb-3 flex items-center gap-2 rounded-xl" x-cloak>
-          <span>ℹ️</span>
-          <span x-text="$store.i18n.t('connectors_registry_notice')"></span>
+          <button x-show="$store.plugins.connectorScope === 'curated' && $store.plugins.search.trim().length > 0"
+                  type="button" class="btn btn-xs btn-outline btn-primary rounded-lg ml-auto"
+                  @click="$store.plugins.searchInRegistry($store.plugins.search)"
+                  x-text="$store.i18n.t('connectors_search_in_registry').replace('{0}', $store.plugins.search.trim())"></button>
         </div>
 
-        <!-- 第一行：来源文字 Tab + 已选标签 + 结果数与排序 -->
-        <div class="flex flex-wrap justify-between items-center gap-2">
+        <!-- 外部 MCP Registry 独立提示条（不套本地筛选与本地总数） -->
+        <div x-show="$store.plugins.isExternalRegistryMode" class="space-y-2.5" x-cloak>
+          <div class="alert alert-info py-2 px-3 text-xs flex flex-wrap items-center justify-between gap-2 rounded-xl">
+            <div class="flex items-center gap-2 min-w-0">
+              <span>ℹ️</span>
+              <span x-text="$store.i18n.t('connectors_registry_notice')"></span>
+            </div>
+            <span x-show="$store.plugins.registryResults.length > 0" class="badge badge-sm badge-ghost shrink-0 font-mono" x-text="$store.plugins.registryLoadedCountText"></span>
+          </div>
+          <div x-show="$store.plugins.registryHint" class="alert alert-warning py-2 px-3 text-xs rounded-xl">
+            <span x-text="$store.plugins.registryHint"></span>
+          </div>
+          <div x-show="$store.plugins.registryError" class="alert alert-error py-2 px-3 text-xs flex items-center justify-between gap-2 rounded-xl">
+            <span x-text="$store.plugins.registryError"></span>
+            <button type="button" class="btn btn-xs btn-outline shrink-0" @click="$store.plugins.searchRegistry(false)" x-text="$store.i18n.t('ui_retry')"></button>
+          </div>
+        </div>
+
+        <!-- 本地目录第一行：来源文字 Tab + 已选标签 + 结果数与排序 -->
+        <div x-show="!$store.plugins.isExternalRegistryMode" class="flex flex-wrap justify-between items-center gap-2">
           <!-- 左侧来源文字 tab -->
           <div class="flex items-center gap-3">
             <template x-for="s in ['', 'polaris', 'verified', 'community']" :key="'st-' + s">
@@ -104,7 +244,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <template x-for="f in $store.plugins.activeFacets" :key="f.key">
               <button type="button" class="inline-flex items-center gap-1 rounded-full bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50 text-xs font-semibold px-2.5 py-1 cursor-pointer hover:bg-blue-200/80 transition-colors" @click="$store.plugins.setFacet(f.key, '')">
-                <span class="opacity-75" x-text="f.title + ':'"></span>
+                <span x-show="f.title" class="opacity-75" x-text="f.title + ':'"></span>
                 <span x-text="f.label"></span>
                 <span aria-hidden="true">×</span>
               </button>
@@ -125,46 +265,186 @@
           </div>
         </div>
 
-        <!-- 第二区：四维横向联动筛选矩阵 -->
-        <div x-show="$store.plugins.hasAnyFacetCounts" class="rounded-xl bg-base-200/40 border border-base-300/70 px-3 py-2.5 space-y-1.5">
-          <template x-for="key in $store.plugins.facetKeys" :key="key">
-            <div x-show="$store.plugins.facetCounts(key).length > 0 || $store.plugins.facets[key]" class="flex items-start gap-2 min-w-0">
-              <span class="w-16 shrink-0 text-sm font-bold text-base-content/85 pt-1 select-none" x-text="$store.plugins.facetTitle(key)"></span>
-              <div class="flex-1 min-w-0"
-                   :class="$store.plugins.facetExpanded[key] ? 'flex flex-wrap gap-1.5' : ('flex items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' + ($store.plugins.facetCounts(key).length > 10 ? ' pr-4 [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]' : ''))">
-                <!-- 选中态统一用深一点的淡蓝色胶囊（不发黑），未选中分类字重加粗、颜色加深以提高可读性 -->
-                <button type="button" class="px-2.5 py-1 rounded-lg text-sm transition-colors cursor-pointer shrink-0"
-                        :class="!$store.plugins.facets[key] ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'font-medium text-base-content/90 hover:bg-base-300/60 hover:text-base-content'"
-                        @click="$store.plugins.setFacet(key, '')"
-                        x-text="$store.i18n.t('plugins_filter_all')"></button>
-                <template x-for="v in $store.plugins.visibleFacetItems(key)" :key="key + ':' + v.id">
-                  <button type="button" class="px-2.5 py-1 rounded-lg text-sm transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1"
-                          :class="$store.plugins.facets[key] === v.id ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'font-medium text-base-content/90 hover:bg-base-300/60 hover:text-base-content'"
-                          :aria-pressed="$store.plugins.facets[key] === v.id"
-                          @click="$store.plugins.setFacet(key, v.id)">
-                    <span x-text="v.label"></span>
-                    <span class="text-[11px] font-mono" :class="$store.plugins.facets[key] === v.id ? 'text-blue-700/80 dark:text-blue-200/80' : 'text-base-content/60'" x-text="v.count"></span>
-                  </button>
-                </template>
-              </div>
-              <button type="button" x-show="$store.plugins.facetCounts(key).length > 10"
-                      class="shrink-0 px-2 py-1 rounded-lg text-xs font-medium text-base-content/75 hover:text-base-content hover:bg-base-200 transition-colors cursor-pointer"
-                      @click="$store.plugins.facetExpanded[key] = !$store.plugins.facetExpanded[key]"
-                      x-text="$store.plugins.facetExpanded[key] ? ($store.i18n.t('plugins_facet_collapse') + ' ▴') : ($store.i18n.t('plugins_facet_expand') + ' (' + $store.plugins.facetCounts(key).length + ') ▾')">
+        <!-- 本地目录第二行：单行用途入口（按可用宽度收纳尾项） + 可搜索「更多筛选」面板 -->
+        <div x-show="$store.plugins.hasPurposeBar"
+             class="space-y-2"
+             x-init="const syncW = () => requestAnimationFrame(() => $store.plugins.updatePurposeOverflow($el.clientWidth)); syncW(); if (typeof ResizeObserver !== 'undefined') { const ro = new ResizeObserver(syncW); ro.observe($el); }">
+          <div class="flex flex-nowrap items-center gap-1 min-w-0" role="group" :aria-label="$store.i18n.t('plugins_facet_topic')">
+            <button type="button" class="px-2 py-1 rounded-lg text-xs sm:text-sm transition-colors cursor-pointer shrink-0"
+                    :class="!$store.plugins.purpose && !$store.plugins.uncategorizedOnly ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'font-medium text-base-content/85 hover:bg-base-200 hover:text-base-content'"
+                    :aria-pressed="!$store.plugins.purpose && !$store.plugins.uncategorizedOnly"
+                    @click="$store.plugins.setPurpose(''); $store.plugins.uncategorizedOnly = false"
+                    x-text="$store.i18n.t('plugins_filter_all')"></button>
+
+            <template x-for="item in $store.plugins.visiblePurposeItems" :key="'purpose-' + item.id">
+              <button type="button" class="px-2 py-1 rounded-lg text-xs sm:text-sm transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      :class="$store.plugins.purpose === item.id ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'font-medium text-base-content/85 hover:bg-base-200 hover:text-base-content'"
+                      :aria-pressed="$store.plugins.purpose === item.id"
+                      @click="$store.plugins.setPurpose(item.id)">
+                <span x-text="item.label"></span>
+                <span class="text-[11px] font-mono" :class="$store.plugins.purpose === item.id ? 'text-blue-700/80 dark:text-blue-200/80' : 'text-base-content/55'" x-text="item.count"></span>
               </button>
+            </template>
+
+            <!-- 窄屏尾项收纳菜单 -->
+            <details x-show="$store.plugins.overflowPurposeItems.length > 0" class="dropdown shrink-0" @click.outside="$el.open = false" @click.capture="$event.target.closest('li') && ($el.open = false)">
+              <summary class="px-2 py-1 rounded-lg text-xs sm:text-sm font-medium text-base-content/80 hover:bg-base-200 cursor-pointer list-none inline-flex items-center gap-1">
+                <span x-text="$store.i18n.t('plugins_more_purposes')"></span>
+                <span aria-hidden="true">▾</span>
+              </summary>
+              <ul class="dropdown-content menu z-20 p-1 shadow-lg bg-base-100 rounded-box w-44 border border-base-300 mt-1">
+                <template x-for="item in $store.plugins.overflowPurposeItems" :key="'ov-' + item.id">
+                  <li>
+                    <button type="button" class="flex items-center justify-between text-sm"
+                            @click="$store.plugins.setPurpose(item.id)">
+                      <span x-text="item.label"></span>
+                      <span class="text-xs font-mono opacity-60" x-text="item.count"></span>
+                    </button>
+                  </li>
+                </template>
+              </ul>
+            </details>
+
+            <!-- 更多筛选按钮（按需展开四维细项与未分类检索） -->
+            <button x-show="$store.plugins.hasFineFilters" type="button"
+                    class="ml-auto px-2 py-1 rounded-lg text-xs sm:text-sm transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1 border"
+                    :class="($store.plugins.moreFiltersOpen || $store.plugins.activeFineFilterCount > 0) ? 'bg-blue-100 text-blue-800 border-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:border-blue-400/50' : 'border-base-300 font-medium text-base-content/85 hover:bg-base-200'"
+                    :aria-expanded="$store.plugins.moreFiltersOpen"
+                    @click="$store.plugins.moreFiltersOpen = !$store.plugins.moreFiltersOpen">
+              <span x-text="$store.i18n.t('plugins_more_filters')"></span>
+              <span x-show="$store.plugins.activeFineFilterCount > 0" class="badge badge-xs badge-primary" x-text="$store.plugins.activeFineFilterCount"></span>
+              <span aria-hidden="true" x-text="$store.plugins.moreFiltersOpen ? '▴' : '▾'"></span>
+            </button>
+          </div>
+
+          <!-- 可搜索「更多筛选」面板 -->
+          <div x-show="$store.plugins.moreFiltersOpen && $store.plugins.hasFineFilters"
+               x-cloak
+               class="rounded-xl bg-base-200/50 border border-base-300 p-3 space-y-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <input type="search" class="input input-bordered input-xs w-full sm:w-64"
+                     :placeholder="$store.i18n.t('plugins_filter_search_placeholder')"
+                     x-model="$store.plugins.moreFiltersQuery" />
+              <button x-show="$store.plugins.uncategorizedCount > 0 || $store.plugins.uncategorizedOnly"
+                      type="button" class="px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
+                      :class="$store.plugins.uncategorizedOnly ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'bg-base-100 border border-base-300 text-base-content/85 hover:bg-base-200'"
+                      :aria-pressed="$store.plugins.uncategorizedOnly"
+                      @click="$store.plugins.toggleUncategorized()">
+                <span x-text="$store.i18n.t('plugins_filter_uncategorized')"></span>
+                <span class="font-mono text-[11px] opacity-70" x-text="$store.plugins.uncategorizedCount"></span>
+              </button>
+              <button x-show="$store.plugins.hasActiveFacet" type="button" class="btn btn-ghost btn-xs ml-auto"
+                      @click="$store.plugins.setFacet(''); $store.plugins.purpose = ''; $store.plugins.uncategorizedOnly = false; $store.plugins.resetVisible()"
+                      x-text="$store.i18n.t('plugins_clear_filters')"></button>
             </div>
-          </template>
+
+            <div x-show="!$store.plugins.hasMatchingMoreFilters" class="text-xs text-base-content/60 py-2" x-text="$store.i18n.t('plugins_filter_no_match')"></div>
+
+            <template x-for="key in $store.plugins.facetKeys" :key="'mf-' + key">
+              <div x-show="$store.plugins.filteredMoreFacetItems(key).length > 0 || $store.plugins.facets[key]" class="flex flex-col sm:flex-row sm:items-start gap-1.5">
+                <span class="w-16 shrink-0 text-xs font-bold text-base-content/75 pt-1 select-none" x-text="$store.plugins.facetTitle(key)"></span>
+                <div class="flex flex-wrap gap-1.5 flex-1 min-w-0">
+                  <template x-for="v in $store.plugins.filteredMoreFacetItems(key)" :key="key + ':' + v.id">
+                    <button type="button" class="px-2 py-0.5 rounded-lg text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
+                            :class="$store.plugins.facets[key] === v.id ? 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-300 font-semibold dark:bg-blue-500/25 dark:text-blue-200 dark:ring-blue-400/50' : 'bg-base-100 border border-base-300/70 text-base-content/85 hover:bg-base-300/50'"
+                            :aria-pressed="$store.plugins.facets[key] === v.id"
+                            @click="$store.plugins.setFacet(key, v.id)">
+                      <span x-text="v.label"></span>
+                      <span class="text-[10px] font-mono opacity-65" x-text="v.count"></span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </template>
+          </div>
         </div>
       </div>
 
-      <div x-show="!$store.plugins.loading && $store.plugins.filtered.length === 0 && $store.plugins.filter !== 'marketplace'" class="flex flex-col items-center justify-center gap-3 py-12 mb-4 text-base-content/60 bg-base-200/50 rounded-box border border-dashed border-base-300">
+      <!-- 外部 MCP Registry 独立搜索视图 -->
+      <div x-show="$store.plugins.isExternalRegistryMode" class="space-y-4" x-cloak>
+        <div x-show="$store.plugins.registryLoading" class="flex flex-col items-center justify-center py-16 text-base-content/60">
+          <span class="loading loading-spinner loading-lg mb-3 text-primary"></span>
+          <p x-text="$store.i18n.t('loading')"></p>
+        </div>
+
+        <div x-show="!$store.plugins.registryLoading && !$store.plugins.registryQueried && !$store.plugins.registryError"
+             class="flex flex-col items-center justify-center gap-2 py-14 px-4 text-center text-base-content/70 bg-base-200/40 rounded-2xl border border-dashed border-base-300">
+          <div class="text-3xl opacity-70">🔎</div>
+          <h3 class="font-semibold text-base text-base-content" x-text="$store.i18n.t('connectors_registry_idle_title')"></h3>
+          <p class="text-xs max-w-md text-base-content/65" x-text="$store.i18n.t('connectors_registry_idle_desc')"></p>
+        </div>
+
+        <div x-show="!$store.plugins.registryLoading && $store.plugins.registryQueried && $store.plugins.registryResults.length === 0 && !$store.plugins.registryError"
+             class="flex flex-col items-center justify-center gap-2 py-12 px-4 text-center text-base-content/65 bg-base-200/40 rounded-2xl border border-dashed border-base-300">
+          <div class="text-3xl opacity-50">🔌</div>
+          <p class="text-sm" x-text="$store.i18n.t('connectors_registry_no_results').replace('{0}', $store.plugins.registryQuery)"></p>
+        </div>
+
+        <div x-show="!$store.plugins.registryLoading && $store.plugins.registryResults.length > 0"
+             class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
+          <template x-for="entry in $store.plugins.registryResults" :key="entry.id">
+            <div class="card bg-base-100 border border-base-300 rounded-2xl hover:shadow-md hover:border-base-content/20 transition cursor-pointer h-full flex flex-col" @click="$store.plugins.onDetail(entry)">
+              <div class="card-body p-4 flex flex-col h-full gap-3">
+                <div class="flex items-start gap-3">
+                  <div class="relative w-11 h-11 rounded-xl bg-base-200 grid place-items-center text-2xl shrink-0">
+                    <span>🔌</span>
+                    <span x-show="entry.installed" class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-success text-success-content text-[10px] leading-none grid place-items-center ring-2 ring-base-100"
+                          :title="$store.i18n.t('plugins_installed')" :aria-label="$store.i18n.t('plugins_installed')" role="img">✓</span>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <h3 class="font-semibold text-base truncate" :title="entry.name" x-text="entry.name"></h3>
+                    <p class="text-sm text-base-content/65 line-clamp-2 min-h-[2.5rem] mt-0.5" :title="entry.description" x-text="entry.description || entry.url || entry.command || ''"></p>
+                  </div>
+                  <div class="shrink-0" @click.stop>
+                    <button x-show="!entry.installed" type="button" class="btn btn-sm btn-square btn-ghost border border-base-300"
+                            :disabled="!!$store.plugins.installing[entry.id]"
+                            :aria-label="$store.i18n.t('plugins_install')"
+                            :title="$store.i18n.t('plugins_install')"
+                            @click.stop="$store.plugins.tryInstall(entry)">
+                      <span x-show="$store.plugins.installing[entry.id]" class="loading loading-spinner loading-xs"></span>
+                      <span x-show="!$store.plugins.installing[entry.id]" class="text-base font-semibold leading-none">+</span>
+                    </button>
+                    <button x-show="entry.installed" type="button" class="btn btn-xs btn-ghost text-error"
+                            :disabled="!!$store.plugins.uninstalling[entry.id]"
+                            @click.stop="$store.plugins.uninstall(entry)">
+                      <span x-show="$store.plugins.uninstalling[entry.id]" class="loading loading-spinner loading-xs"></span>
+                      <span x-show="!$store.plugins.uninstalling[entry.id]" x-text="$store.i18n.t('plugins_uninstall')"></span>
+                    </button>
+                  </div>
+                </div>
+                <div class="mt-auto flex flex-wrap items-center gap-1.5 text-xs">
+                  <span class="badge badge-xs badge-ghost" x-text="$store.plugins.trustLabel(entry.trust_tier)"></span>
+                  <span class="badge badge-xs badge-outline" x-text="$store.i18n.t('connectors_registry_source_label')"></span>
+                  <span x-show="entry.version" class="text-base-content/50 font-mono text-[11px] ml-auto" x-text="'v' + entry.version"></span>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div x-show="!$store.plugins.registryLoading && $store.plugins.registryNextCursor" class="flex flex-col items-center gap-2 py-4">
+          <div class="text-xs text-base-content/60" x-text="$store.plugins.registryLoadedCountText"></div>
+          <button type="button" class="btn btn-outline btn-sm" :disabled="$store.plugins.registryLoadingMore" @click="$store.plugins.searchRegistry(true)">
+            <span x-show="$store.plugins.registryLoadingMore" class="loading loading-spinner loading-xs"></span>
+            <span x-text="$store.i18n.t('connectors_registry_load_more')"></span>
+          </button>
+        </div>
+      </div>
+
+      <div x-show="!$store.plugins.loading && !$store.plugins.isExternalRegistryMode && $store.plugins.filtered.length === 0 && $store.plugins.filter !== 'marketplace'" class="flex flex-col items-center justify-center gap-3 py-12 mb-4 text-base-content/60 bg-base-200/50 rounded-box border border-dashed border-base-300">
         <div class="text-4xl opacity-50">🔌</div>
         <p class="text-lg" x-text="$store.i18n.t('plugins_empty_filtered')"></p>
-        <button class="btn btn-outline btn-sm" @click="$store.plugins.clearFilters()" x-text="$store.i18n.t('plugins_clear_filters')"></button>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <button class="btn btn-outline btn-sm" @click="$store.plugins.clearFilters()" x-text="$store.i18n.t('plugins_clear_filters')"></button>
+          <button x-show="$store.plugins.section === 'mcp' && $store.plugins.search.trim().length > 0"
+                  type="button" class="btn btn-primary btn-sm"
+                  @click="$store.plugins.searchInRegistry($store.plugins.search)"
+                  x-text="$store.i18n.t('connectors_search_in_registry').replace('{0}', $store.plugins.search.trim())"></button>
+        </div>
       </div>
 
       <!-- Plugin Grid -->
-      <div x-show="!$store.plugins.loading && $store.plugins.filtered.length > 0 && $store.plugins.filter !== 'marketplace'" class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
+      <div x-show="!$store.plugins.loading && !$store.plugins.isExternalRegistryMode && $store.plugins.filtered.length > 0 && $store.plugins.filter !== 'marketplace'" class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
         <template x-for="entry in $store.plugins.visibleFiltered" :key="entry.id">
           <div class="group card bg-base-100 border border-base-300 rounded-2xl hover:shadow-md hover:border-base-content/20 transition cursor-pointer h-full flex flex-col" @click="$store.plugins.onDetail(entry)">
             <div class="card-body p-4 flex flex-col h-full gap-3">
@@ -206,7 +486,8 @@
                           <button type="button" @click.stop="$store.plugins.onDetail(entry)" x-text="$store.i18n.t('plugins_btn_details')"></button>
                         </li>
                         <li>
-                          <button type="button" class="text-error" :disabled="!!$store.plugins.uninstalling[entry.id]" @click.stop="$store.plugins.uninstall(entry)">
+                          <button type="button" class="text-error" :disabled="!!$store.plugins.uninstalling[entry.id] || !!$store.plugins.installing[entry.id]"
+                                  @click.stop="(entry.type === 'plugin' || entry.source_conflict) ? $store.plugins.openUninstallConfirm(entry) : $store.plugins.uninstall(entry)">
                             <span x-show="$store.plugins.uninstalling[entry.id]" class="loading loading-spinner loading-xs"></span>
                             <span x-show="!$store.plugins.uninstalling[entry.id]" x-text="$store.i18n.t(entry.source_conflict ? 'plugins_remove_legacy_source' : 'plugins_uninstall')"></span>
                           </button>
@@ -216,6 +497,38 @@
                   </template>
                 </div>
               </div>
+
+              <template x-if="entry.upstream">
+                <div class="text-xs space-y-1 min-w-0" @click.stop>
+                  <div class="flex gap-2 items-center">
+                    <span class="badge badge-xs badge-outline" x-text="entry.upstream.source.type"></span>
+                    <span x-text="$store.plugins.upstreamStatus(entry)"></span>
+                    <button class="btn btn-xs" x-show="!entry.installed && $store.plugins.installing[entry.id]" @click="$store.plugins.cancelInstall(entry.id)" x-text="$store.i18n.t('wb_cancel')"></button>
+                  </div>
+                  <span x-text="$store.plugins.installedPluginFor(entry)?.release_note || ''"></span>
+                  <details>
+                    <summary class="cursor-pointer truncate" x-text="'固定版本 · ' + entry.version"></summary>
+                    <div class="break-all" x-show="entry.installed_version" x-text="'已安装 · ' + entry.installed_version"></div>
+                    <pre class="whitespace-pre-wrap break-all max-h-36 overflow-auto" x-text="JSON.stringify(entry.upstream.source, null, 2)"></pre>
+                    <pre x-show="entry.update_available" class="whitespace-pre-wrap break-all max-h-36 overflow-auto" x-text="JSON.stringify(entry.installed_source?.source, null, 2)"></pre>
+                    <a x-show="entry.homepage" class="link" :href="entry.homepage" rel="noopener noreferrer" target="_blank">项目主页</a>
+                  </details>
+                  <template x-if="entry.installed && $store.plugins.installedPluginFor(entry) && !entry.source_conflict">
+                    <div class="flex flex-wrap gap-1">
+                      <button class="btn btn-xs" @click="$store.plugins.onDetail(entry)">配置</button>
+                      <button class="btn btn-xs btn-outline" @click="$store.plugins.toggleUpstream(entry)" x-text="$store.plugins.installedPluginFor(entry)?.enabled ? '禁用' : '启用'"></button>
+                      <button x-show="entry.can_rollback && !entry.delisted" class="btn btn-xs" @click="$store.plugins.upgrade(entry, '?rollback=true')">回滚</button>
+                      <button x-show="entry.type === 'skill' && !entry.delisted && !entry.update_available" class="btn btn-xs" @click="$store.plugins.upgrade(entry, '?auto_update=' + !entry.auto_update)" x-text="entry.auto_update ? '关闭自动更新' : '订阅更新'"></button>
+                      <template x-for="server in $store.plugins.installedPluginFor(entry)?.mcp_servers || []" :key="server.id">
+                        <div>
+                          <button class="btn btn-xs" x-show="$store.plugins.mcpAuth[server.id]?.auth_required" @click="$store.plugins.authorizeConnector(server)">授权</button>
+                          <button class="btn btn-xs" x-show="$store.plugins.mcpAuth[server.id]?.authorized" @click="$store.plugins.deauthorizeConnector(server)">撤销授权</button>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
 
               <!-- MCP OAuth 状态（8e-2）：需要授权徽标 + 授权/注销授权/编辑按钮 -->
               <template x-if="(!entry.type || entry.type === 'mcp') && entry.installed && $store.plugins.mcpAuth[entry.id]">
@@ -326,7 +639,7 @@
 
       <!-- Load More：目录条目可达数千，一次性全部挂 DOM 是切 tab 卡顿的根因（见 plugins.js
            §窗口化渲染），按页展开而不是虚拟滚动——数据量在这个体量下够用，且不用引入新依赖 -->
-      <div x-show="!$store.plugins.loading && $store.plugins.filter !== 'marketplace' && $store.plugins.visibleFiltered.length < $store.plugins.filtered.length" class="flex flex-col items-center gap-2 py-6">
+      <div x-show="!$store.plugins.loading && !$store.plugins.isExternalRegistryMode && $store.plugins.filter !== 'marketplace' && $store.plugins.visibleFiltered.length < $store.plugins.filtered.length" class="flex flex-col items-center gap-2 py-6">
         <div class="text-xs text-base-content/50" x-text="`${$store.plugins.visibleFiltered.length} / ${$store.plugins.filtered.length}`"></div>
         <button class="btn btn-outline btn-sm" @click="$store.plugins.loadMoreVisible()" x-text="$store.i18n.t('plugins_load_more')"></button>
       </div>
@@ -344,12 +657,14 @@
                 </div>
               </div>
               <a :href="entry.repo_url" target="_blank" rel="noopener" class="link link-hover text-xs font-mono text-base-content/60 truncate" :title="entry.repo_url" x-text="(entry.repo_url || '').replace(/^https?:\/\//, '')"></a>
-              <!-- 已在「市场」tab 内，不再重复市场徽标；内置不可删除改为悬停说明，避免与内置徽标重复 -->
+              <!-- 已在「市场」tab 内，不再重复市场徽标；内置 MCP Registry 明确标注仅联网搜索且条目由社区发布 -->
               <div class="mt-auto flex flex-wrap items-center gap-1.5 text-xs">
                 <span class="badge badge-xs badge-ghost" x-text="$store.plugins.typeLabel(entry.type)"></span>
                 <span class="text-base-content/50 truncate max-w-[8rem]" :title="entry.publisher" x-text="entry.publisher"></span>
-                <span x-show="entry.is_builtin === 1" class="badge badge-success badge-xs badge-outline" :title="$store.i18n.t('plugins_builtin_nodel')" x-text="$store.i18n.t('plugins_badge_builtin')"></span>
-                <div class="ml-auto">
+                <span x-show="$store.plugins.isBuiltinRegistryMarket(entry)" class="badge badge-info badge-xs badge-outline" x-text="$store.i18n.t('plugins_market_search_only_badge')"></span>
+                <span x-show="entry.is_builtin === 1 && !$store.plugins.isBuiltinRegistryMarket(entry)" class="badge badge-success badge-xs badge-outline" :title="$store.i18n.t('plugins_builtin_nodel')" x-text="$store.i18n.t('plugins_badge_builtin')"></span>
+                <div class="ml-auto flex items-center gap-1">
+                  <button x-show="entry.is_builtin === 0" type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.openEnrichPolicyModal(entry.id)" x-text="$store.i18n.t('plugins_enrich_policy_btn')"></button>
                   <button x-show="entry.is_builtin === 0" type="button" class="btn btn-xs btn-ghost text-error" @click="fetch(`/v1/plugins/marketplaces/${entry.id}`, {method:'DELETE'}).then(()=>$store.plugins.load())" x-text="$store.i18n.t('plugins_btn_del_market')"></button>
                 </div>
               </div>
@@ -420,7 +735,19 @@
           <template x-if="['skill', 'plugin'].includes($store.plugins.filter)">
             <div class="flex flex-col gap-2 min-w-0">
               <label for="store-plugins-createform-source" class="block text-sm text-base-content/70"><span class="label-text font-bold" x-text="$store.i18n.t('plugins_label_source')"></span></label>
-              <input id="store-plugins-createform-source" name="store-plugins-createform-source" type="text" class="input input-bordered w-full font-mono text-sm" x-model="$store.plugins.createForm.source" placeholder="owner/repo@v1 · https://github.com/owner/repo/tree/main/skills/x · npm:@org/plugin" />
+              <input id="store-plugins-createform-source" name="store-plugins-createform-source" type="text" class="input input-bordered w-full font-mono text-sm" x-model="$store.plugins.createForm.source" @input="$store.plugins.createForm.preview = null" placeholder="owner/repo@v1 · https://github.com/owner/repo/tree/main/skills/x · npm:@org/plugin" />
+              <template x-if="$store.plugins.filter === 'plugin' && $store.plugins.createForm.source?.startsWith('/')">
+                <div>
+                  <button type="button" class="btn btn-sm" @click="$store.plugins.previewLocal()" x-text="$store.i18n.t('wb_preview')"></button>
+                  <template x-if="$store.plugins.createForm.preview">
+                    <div class="text-xs break-all space-y-1 max-h-60 overflow-auto">
+                      <template x-for="[key,value] in Object.entries($store.plugins.createForm.preview).filter(([k]) => !['source','digest'].includes(k))">
+                        <p><b x-text="key"></b> · <span x-text="JSON.stringify(value)"></span></p>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
               <label class="block text-sm text-base-content/70"><span class="label-text-alt opacity-70" x-text="$store.i18n.t('plugins_hint_source')"></span></label>
             </div>
           </template>
@@ -525,7 +852,7 @@
     </dialog>
 
     <!-- 目录条目详情：只读展示目录元数据（未安装 / skill / mcp 也可用） -->
-    <dialog class="modal" id="plugin_entry_modal" x-effect="$store.plugins.showEntryDetail ? (!$el.open && $el.showModal()) : $el.close()" @close="$store.plugins.showEntryDetail = false; $store.plugins.entryDetail = null; $store.plugins.resetDocState()">
+    <dialog class="modal" id="plugin_entry_modal" x-effect="$store.plugins.showEntryDetail ? (!$el.open && $el.showModal()) : $el.close()" @close="$store.plugins.closeEntryDetail()">
       <div class="modal-box max-w-2xl bg-base-200 border border-base-300">
         <h3 class="font-bold text-lg" x-text="$store.plugins.displayName($store.plugins.entryDetail)"></h3>
         <div x-show="$store.plugins.entryDetail && $store.plugins.displayName($store.plugins.entryDetail) !== $store.plugins.entryDetail.name" class="text-xs font-mono opacity-60" x-text="$store.plugins.entryDetail?.name"></div>
@@ -562,6 +889,7 @@
               </div>
             </template>
             <div class="flex flex-wrap gap-1 mt-3">
+              <span x-show="$store.plugins.entryDetail?.purposes_cleared" class="badge badge-warning badge-sm badge-outline" x-text="$store.i18n.t('plugins_enrich_cleared_badge')"></span>
               <template x-for="key in $store.plugins.facetKeys" :key="'d-' + key">
                 <template x-for="id in ($store.plugins.entryDetail ? $store.plugins.entryFacet($store.plugins.entryDetail, key) : [])" :key="'d-' + key + ':' + id">
                   <span class="badge badge-outline badge-sm" x-text="$store.plugins.facetTitle(key) + ' · ' + $store.plugins.facetLabel(key, id)"></span>
@@ -619,6 +947,15 @@
                   </template>
                   <template x-if="$store.plugins.doc?.stale">
                     <span class="badge badge-warning badge-xs font-medium" :title="$store.i18n.t('plugin_doc_stale_hint')" x-text="$store.i18n.t('plugin_doc_stale_badge')"></span>
+                  </template>
+                  <template x-if="$store.plugins.doc?.translation?.origin === 'user_adopted'">
+                    <span class="badge badge-accent badge-xs font-medium" x-text="$store.i18n.t('plugins_enrich_user_adopted_badge')"></span>
+                  </template>
+                  <template x-if="$store.plugins.doc?.translation?.origin === 'user_adopted'">
+                    <button type="button" class="btn btn-xs btn-ghost text-error" @click="$store.plugins.undoManualClassification($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_undo_adopted_doc')"></button>
+                  </template>
+                  <template x-if="$store.plugins.doc?.source?.kind === 'reference'">
+                    <span class="badge badge-ghost badge-xs" x-text="$store.i18n.t('plugins_enrich_reference_badge')"></span>
                   </template>
                   <template x-if="$store.plugins.doc?.source?.kind === 'skill'">
                     <span class="badge badge-ghost badge-xs" x-text="$store.i18n.t('plugin_doc_skill_reference')"></span>
@@ -711,14 +1048,99 @@
                    class="prose prose-sm dark:prose-invert max-w-none break-words [overflow-wrap:anywhere] bg-base-100 p-4 rounded-xl border border-base-300"
                    x-html="window.renderDocMarkdown ? window.renderDocMarkdown($store.plugins.doc?.markdown, $store.plugins.doc?.source?.base_url) : window.renderMarkdown($store.plugins.doc?.markdown)">
               </div>
+
+              <!-- 自建与允许自加来源的分类及可选中文说明面板（内置源隐藏） -->
+              <div x-show="$store.plugins.canEnrichEntry($store.plugins.currentDocEntry())" class="rounded-xl border border-base-300 bg-base-100 p-3 space-y-2.5 text-xs" data-testid="enrichment-panel-entry">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="font-semibold" x-text="$store.i18n.t('plugins_enrich_panel_title')"></div>
+                  <button type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.openEnrichPolicyModal($store.plugins.entrySourceKey($store.plugins.currentDocEntry()))" x-text="$store.i18n.t('plugins_enrich_policy_btn')"></button>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button type="button" class="btn btn-xs btn-outline" :disabled="$store.plugins.enrichLoading" @click="$store.plugins.fetchLocalClassificationRules($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_suggest_rules')"></button>
+                  <button type="button" class="btn btn-xs btn-outline" @click="$store.plugins.openEnrichEdit(null)" x-text="$store.i18n.t('plugins_enrich_edit_manual')"></button>
+                  <button type="button" class="btn btn-xs btn-outline" @click="$store.plugins.clearClassification($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_clear_cls')"></button>
+                  <button type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.undoManualClassification($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_undo')"></button>
+                </div>
+                <div x-show="$store.plugins.enrichPolicy" class="rounded-lg bg-base-200/70 p-2 space-y-1 text-[11px] text-base-content/75">
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_model_label') + '：'"></span><span class="font-mono" x-text="$store.plugins.enrichPolicy?.model_id || $store.i18n.t('plugins_enrich_model_none')"></span></div>
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_will_send') + '：'"></span><span class="font-mono" x-text="($store.plugins.enrichPolicy?.will_send_fields || []).join(', ')"></span></div>
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_cost_label') + '：'"></span><span x-text="$store.plugins.enrichPolicy?.cost_notice"></span></div>
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_disable_label') + '：'"></span><span x-text="$store.plugins.enrichPolicy?.disable_hint"></span></div>
+                </div>
+                <label class="flex items-center gap-2 cursor-pointer text-[11px]">
+                  <input type="checkbox" class="checkbox checkbox-xs" x-model="$store.plugins.enrichConsentOnce" />
+                  <span x-text="$store.i18n.t('plugins_enrich_consent_once')"></span>
+                </label>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" class="btn btn-xs btn-primary"
+                          :disabled="$store.plugins.enrichLoading || !!$store.plugins.enrichPollingDraftId"
+                          @click="$store.plugins.requestCustomEnrichmentDraft($store.plugins.currentDocEntry(), { consentOutbound: $store.plugins.enrichConsentOnce, forceRefresh: !!($store.plugins.enrichDraft && ['ready','adopted','rejected','cancelled','expired','failed'].includes($store.plugins.enrichDraft.status)) })">
+                    <span x-show="$store.plugins.enrichLoading || !!$store.plugins.enrichPollingDraftId" class="loading loading-spinner loading-xs"></span>
+                    <span x-text="$store.i18n.t($store.plugins.enrichDraft?.status === 'failed' ? 'plugins_enrich_retry' : 'plugins_enrich_suggest_ai')"></span>
+                  </button>
+                  <button x-show="!!$store.plugins.enrichPollingDraftId" type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.stopEnrichmentPolling()" x-text="$store.i18n.t('plugins_enrich_stop_poll')"></button>
+                  <button x-show="$store.plugins.enrichDraft && ($store.plugins.enrichDraft.status === 'queued' || $store.plugins.enrichDraft.status === 'running')" type="button" class="btn btn-xs btn-outline btn-error" @click="$store.plugins.cancelEnrichmentDraft($store.plugins.enrichDraft.draft_id)" x-text="$store.i18n.t('plugins_enrich_cancel')"></button>
+                </div>
+                <div x-show="!!$store.plugins.enrichPollingDraftId" class="text-[11px] text-info" x-text="$store.i18n.t('plugins_enrich_polling_hint')"></div>
+                <div x-show="$store.plugins.enrichNotice" class="alert alert-success text-xs py-1.5 px-2.5 rounded-lg" x-text="$store.plugins.enrichNotice"></div>
+                <div x-show="$store.plugins.enrichError" class="alert alert-error text-xs py-1.5 px-2.5 rounded-lg" x-text="$store.plugins.enrichError"></div>
+                <div x-show="$store.plugins.enrichRuleSuggestion" class="rounded-lg border border-base-300 p-2 space-y-1.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-medium" x-text="$store.i18n.t('plugins_enrich_suggest_rules')"></span>
+                    <button type="button" class="btn btn-xs btn-primary" @click="$store.plugins.applyLocalRuleSuggestion($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_apply_rules')"></button>
+                  </div>
+                  <div class="text-[11px] text-base-content/75">
+                    <span class="font-mono" x-text="[...($store.plugins.enrichRuleSuggestion?.topics||[]), ...($store.plugins.enrichRuleSuggestion?.life||[])].join(', ') || '-'"></span>
+                    <span x-show="$store.plugins.enrichRuleSuggestion?.rationale" class="ml-2" x-text="$store.i18n.t('plugins_enrich_rules_rationale') + '：' + ($store.plugins.enrichRuleSuggestion?.rationale || '')"></span>
+                  </div>
+                </div>
+                <div x-show="$store.plugins.enrichDraft" class="rounded-lg border border-base-300 p-2.5 space-y-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-medium" x-text="$store.i18n.t('plugins_enrich_draft_preview')"></span>
+                    <span class="badge badge-xs badge-outline" x-text="$store.plugins.enrichStatusLabel($store.plugins.enrichDraft?.status)"></span>
+                    <span x-show="$store.plugins.enrichDraft?.source_kind === 'reference'" class="badge badge-xs badge-ghost" x-text="$store.i18n.t('plugins_enrich_reference_badge')"></span>
+                  </div>
+                  <div x-show="$store.plugins.enrichDraft?.suggested_name_zh || $store.plugins.enrichDraft?.suggested_summary_zh" class="text-[11px] space-y-0.5">
+                    <div class="font-semibold" x-text="$store.plugins.enrichDraft?.suggested_name_zh"></div>
+                    <div class="text-base-content/75" x-text="$store.plugins.enrichDraft?.suggested_summary_zh"></div>
+                  </div>
+                  <div x-show="$store.plugins.enrichDraft?.suggested_doc_zh" class="max-h-32 overflow-y-auto whitespace-pre-wrap rounded bg-base-200/60 p-2 font-mono text-[11px]" x-text="$store.plugins.enrichDraft?.suggested_doc_zh"></div>
+                  <div x-show="$store.plugins.enrichDraft?.status === 'ready'" class="space-y-1.5">
+                    <label class="flex items-center gap-2 cursor-pointer text-[11px]">
+                      <input type="checkbox" class="checkbox checkbox-xs" x-model="$store.plugins.enrichOverwriteManual" />
+                      <span x-text="$store.i18n.t('plugins_enrich_overwrite_manual')"></span>
+                    </label>
+                    <div class="flex flex-wrap gap-1.5">
+                      <button type="button" class="btn btn-xs btn-outline" @click="$store.plugins.openEnrichEdit($store.plugins.enrichDraft)" x-text="$store.i18n.t('plugins_enrich_edit_manual')"></button>
+                      <button type="button" class="btn btn-xs btn-primary" @click="$store.plugins.adoptEditedDraft($store.plugins.enrichDraft.draft_id)" x-text="$store.i18n.t('plugins_enrich_adopt')"></button>
+                      <button type="button" class="btn btn-xs btn-ghost text-error" @click="$store.plugins.rejectEnrichmentDraft($store.plugins.enrichDraft.draft_id)" x-text="$store.i18n.t('plugins_enrich_reject')"></button>
+                    </div>
+                  </div>
+                </div>
+                <div x-show="$store.plugins.enrichEditOpen" class="rounded-lg border border-base-300 bg-base-200/50 p-2.5 space-y-2">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_topics')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.topicsText" /></label>
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_life')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.lifeText" /></label>
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_departments')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.departmentsText" /></label>
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_industries')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.industriesText" /></label>
+                  </div>
+                  <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_name_zh')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5" x-model="$store.plugins.enrichEditForm.name_zh" /></label>
+                  <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_summary_zh')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5" x-model="$store.plugins.enrichEditForm.summary_zh" /></label>
+                  <label class="block" x-show="$store.plugins.enrichDraft?.status === 'ready'"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_doc_zh')"></span><textarea class="textarea textarea-bordered textarea-xs w-full mt-0.5 font-mono" rows="4" x-model="$store.plugins.enrichEditForm.doc_zh"></textarea></label>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button type="button" class="btn btn-xs btn-primary" @click="$store.plugins.saveManualFromEdit($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_save_manual')"></button>
+                    <button type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.enrichEditOpen = false" x-text="$store.i18n.t('plugins_enrich_close_edit')"></button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
         <div class="modal-action">
-          <button class="btn btn-ghost" @click="$store.plugins.showEntryDetail=false" x-text="$store.i18n.t('plugins_entry_close')"></button>
+          <button class="btn btn-ghost" @click="$store.plugins.closeEntryDetail()" x-text="$store.i18n.t('plugins_entry_close')"></button>
         </div>
       </div>
-      <div class="modal-backdrop" @click="$store.plugins.showEntryDetail=false"></div>
+      <div class="modal-backdrop" @click="$store.plugins.closeEntryDetail()"></div>
     </dialog>
 
     <!-- Plugin Detail Modal：setup（仅声明 setupTool 的插件，ADR-0125）/ config / apps / dependencies / agents / hooks / channels -->
@@ -895,6 +1317,15 @@
                   <template x-if="$store.plugins.doc?.stale">
                     <span class="badge badge-warning badge-xs font-medium" :title="$store.i18n.t('plugin_doc_stale_hint')" x-text="$store.i18n.t('plugin_doc_stale_badge')"></span>
                   </template>
+                  <template x-if="$store.plugins.doc?.translation?.origin === 'user_adopted'">
+                    <span class="badge badge-accent badge-xs font-medium" x-text="$store.i18n.t('plugins_enrich_user_adopted_badge')"></span>
+                  </template>
+                  <template x-if="$store.plugins.doc?.translation?.origin === 'user_adopted'">
+                    <button type="button" class="btn btn-xs btn-ghost text-error" @click="$store.plugins.undoManualClassification($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_undo_adopted_doc')"></button>
+                  </template>
+                  <template x-if="$store.plugins.doc?.source?.kind === 'reference'">
+                    <span class="badge badge-ghost badge-xs" x-text="$store.i18n.t('plugins_enrich_reference_badge')"></span>
+                  </template>
                   <template x-if="$store.plugins.doc?.source?.kind === 'skill'">
                     <span class="badge badge-ghost badge-xs" x-text="$store.i18n.t('plugin_doc_skill_reference')"></span>
                   </template>
@@ -982,6 +1413,91 @@
               <div x-show="!$store.plugins.docLoading && $store.plugins.doc?.markdown"
                    class="prose prose-sm dark:prose-invert max-w-none break-words [overflow-wrap:anywhere] bg-base-100 p-4 rounded-xl border border-base-300"
                    x-html="window.renderDocMarkdown ? window.renderDocMarkdown($store.plugins.doc?.markdown, $store.plugins.doc?.source?.base_url) : window.renderMarkdown($store.plugins.doc?.markdown)">
+              </div>
+
+              <!-- 自建与允许自加来源的分类及可选中文说明面板（内置源隐藏） -->
+              <div x-show="$store.plugins.canEnrichEntry($store.plugins.currentDocEntry())" class="rounded-xl border border-base-300 bg-base-100 p-3 space-y-2.5 text-xs" data-testid="enrichment-panel-detail">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="font-semibold" x-text="$store.i18n.t('plugins_enrich_panel_title')"></div>
+                  <button type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.openEnrichPolicyModal($store.plugins.entrySourceKey($store.plugins.currentDocEntry()))" x-text="$store.i18n.t('plugins_enrich_policy_btn')"></button>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button type="button" class="btn btn-xs btn-outline" :disabled="$store.plugins.enrichLoading" @click="$store.plugins.fetchLocalClassificationRules($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_suggest_rules')"></button>
+                  <button type="button" class="btn btn-xs btn-outline" @click="$store.plugins.openEnrichEdit(null)" x-text="$store.i18n.t('plugins_enrich_edit_manual')"></button>
+                  <button type="button" class="btn btn-xs btn-outline" @click="$store.plugins.clearClassification($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_clear_cls')"></button>
+                  <button type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.undoManualClassification($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_undo')"></button>
+                </div>
+                <div x-show="$store.plugins.enrichPolicy" class="rounded-lg bg-base-200/70 p-2 space-y-1 text-[11px] text-base-content/75">
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_model_label') + '：'"></span><span class="font-mono" x-text="$store.plugins.enrichPolicy?.model_id || $store.i18n.t('plugins_enrich_model_none')"></span></div>
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_will_send') + '：'"></span><span class="font-mono" x-text="($store.plugins.enrichPolicy?.will_send_fields || []).join(', ')"></span></div>
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_cost_label') + '：'"></span><span x-text="$store.plugins.enrichPolicy?.cost_notice"></span></div>
+                  <div><span class="font-medium" x-text="$store.i18n.t('plugins_enrich_disable_label') + '：'"></span><span x-text="$store.plugins.enrichPolicy?.disable_hint"></span></div>
+                </div>
+                <label class="flex items-center gap-2 cursor-pointer text-[11px]">
+                  <input type="checkbox" class="checkbox checkbox-xs" x-model="$store.plugins.enrichConsentOnce" />
+                  <span x-text="$store.i18n.t('plugins_enrich_consent_once')"></span>
+                </label>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" class="btn btn-xs btn-primary"
+                          :disabled="$store.plugins.enrichLoading || !!$store.plugins.enrichPollingDraftId"
+                          @click="$store.plugins.requestCustomEnrichmentDraft($store.plugins.currentDocEntry(), { consentOutbound: $store.plugins.enrichConsentOnce, forceRefresh: !!($store.plugins.enrichDraft && ['ready','adopted','rejected','cancelled','expired','failed'].includes($store.plugins.enrichDraft.status)) })">
+                    <span x-show="$store.plugins.enrichLoading || !!$store.plugins.enrichPollingDraftId" class="loading loading-spinner loading-xs"></span>
+                    <span x-text="$store.i18n.t($store.plugins.enrichDraft?.status === 'failed' ? 'plugins_enrich_retry' : 'plugins_enrich_suggest_ai')"></span>
+                  </button>
+                  <button x-show="!!$store.plugins.enrichPollingDraftId" type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.stopEnrichmentPolling()" x-text="$store.i18n.t('plugins_enrich_stop_poll')"></button>
+                  <button x-show="$store.plugins.enrichDraft && ($store.plugins.enrichDraft.status === 'queued' || $store.plugins.enrichDraft.status === 'running')" type="button" class="btn btn-xs btn-outline btn-error" @click="$store.plugins.cancelEnrichmentDraft($store.plugins.enrichDraft.draft_id)" x-text="$store.i18n.t('plugins_enrich_cancel')"></button>
+                </div>
+                <div x-show="!!$store.plugins.enrichPollingDraftId" class="text-[11px] text-info" x-text="$store.i18n.t('plugins_enrich_polling_hint')"></div>
+                <div x-show="$store.plugins.enrichNotice" class="alert alert-success text-xs py-1.5 px-2.5 rounded-lg" x-text="$store.plugins.enrichNotice"></div>
+                <div x-show="$store.plugins.enrichError" class="alert alert-error text-xs py-1.5 px-2.5 rounded-lg" x-text="$store.plugins.enrichError"></div>
+                <div x-show="$store.plugins.enrichRuleSuggestion" class="rounded-lg border border-base-300 p-2 space-y-1.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-medium" x-text="$store.i18n.t('plugins_enrich_suggest_rules')"></span>
+                    <button type="button" class="btn btn-xs btn-primary" @click="$store.plugins.applyLocalRuleSuggestion($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_apply_rules')"></button>
+                  </div>
+                  <div class="text-[11px] text-base-content/75">
+                    <span class="font-mono" x-text="[...($store.plugins.enrichRuleSuggestion?.topics||[]), ...($store.plugins.enrichRuleSuggestion?.life||[])].join(', ') || '-'"></span>
+                    <span x-show="$store.plugins.enrichRuleSuggestion?.rationale" class="ml-2" x-text="$store.i18n.t('plugins_enrich_rules_rationale') + '：' + ($store.plugins.enrichRuleSuggestion?.rationale || '')"></span>
+                  </div>
+                </div>
+                <div x-show="$store.plugins.enrichDraft" class="rounded-lg border border-base-300 p-2.5 space-y-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-medium" x-text="$store.i18n.t('plugins_enrich_draft_preview')"></span>
+                    <span class="badge badge-xs badge-outline" x-text="$store.plugins.enrichStatusLabel($store.plugins.enrichDraft?.status)"></span>
+                    <span x-show="$store.plugins.enrichDraft?.source_kind === 'reference'" class="badge badge-xs badge-ghost" x-text="$store.i18n.t('plugins_enrich_reference_badge')"></span>
+                  </div>
+                  <div x-show="$store.plugins.enrichDraft?.suggested_name_zh || $store.plugins.enrichDraft?.suggested_summary_zh" class="text-[11px] space-y-0.5">
+                    <div class="font-semibold" x-text="$store.plugins.enrichDraft?.suggested_name_zh"></div>
+                    <div class="text-base-content/75" x-text="$store.plugins.enrichDraft?.suggested_summary_zh"></div>
+                  </div>
+                  <div x-show="$store.plugins.enrichDraft?.suggested_doc_zh" class="max-h-32 overflow-y-auto whitespace-pre-wrap rounded bg-base-200/60 p-2 font-mono text-[11px]" x-text="$store.plugins.enrichDraft?.suggested_doc_zh"></div>
+                  <div x-show="$store.plugins.enrichDraft?.status === 'ready'" class="space-y-1.5">
+                    <label class="flex items-center gap-2 cursor-pointer text-[11px]">
+                      <input type="checkbox" class="checkbox checkbox-xs" x-model="$store.plugins.enrichOverwriteManual" />
+                      <span x-text="$store.i18n.t('plugins_enrich_overwrite_manual')"></span>
+                    </label>
+                    <div class="flex flex-wrap gap-1.5">
+                      <button type="button" class="btn btn-xs btn-outline" @click="$store.plugins.openEnrichEdit($store.plugins.enrichDraft)" x-text="$store.i18n.t('plugins_enrich_edit_manual')"></button>
+                      <button type="button" class="btn btn-xs btn-primary" @click="$store.plugins.adoptEditedDraft($store.plugins.enrichDraft.draft_id)" x-text="$store.i18n.t('plugins_enrich_adopt')"></button>
+                      <button type="button" class="btn btn-xs btn-ghost text-error" @click="$store.plugins.rejectEnrichmentDraft($store.plugins.enrichDraft.draft_id)" x-text="$store.i18n.t('plugins_enrich_reject')"></button>
+                    </div>
+                  </div>
+                </div>
+                <div x-show="$store.plugins.enrichEditOpen" class="rounded-lg border border-base-300 bg-base-200/50 p-2.5 space-y-2">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_topics')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.topicsText" /></label>
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_life')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.lifeText" /></label>
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_departments')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.departmentsText" /></label>
+                    <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_industries')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5 font-mono" x-model="$store.plugins.enrichEditForm.industriesText" /></label>
+                  </div>
+                  <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_name_zh')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5" x-model="$store.plugins.enrichEditForm.name_zh" /></label>
+                  <label class="block"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_summary_zh')"></span><input type="text" class="input input-bordered input-xs w-full mt-0.5" x-model="$store.plugins.enrichEditForm.summary_zh" /></label>
+                  <label class="block" x-show="$store.plugins.enrichDraft?.status === 'ready'"><span class="text-[11px] opacity-70" x-text="$store.i18n.t('plugins_enrich_field_doc_zh')"></span><textarea class="textarea textarea-bordered textarea-xs w-full mt-0.5 font-mono" rows="4" x-model="$store.plugins.enrichEditForm.doc_zh"></textarea></label>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button type="button" class="btn btn-xs btn-primary" @click="$store.plugins.saveManualFromEdit($store.plugins.currentDocEntry())" x-text="$store.i18n.t('plugins_enrich_save_manual')"></button>
+                    <button type="button" class="btn btn-xs btn-ghost" @click="$store.plugins.enrichEditOpen = false" x-text="$store.i18n.t('plugins_enrich_close_edit')"></button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1095,6 +1611,134 @@
         </div>
       </div>
       <div class="modal-backdrop" @click="$store.plugins.closeDetail()"></div>
+    </dialog>
+
+    <!-- Package Uninstall Confirmation Modal（按包卸载专家、专家团、工作台及冲突来源） -->
+    <dialog class="modal" id="plugin_uninstall_modal" x-effect="$store.plugins.showUninstallModal ? (!$el.open && $el.showModal()) : $el.close()" @close="$store.plugins.uninstallModal && $store.plugins.closeUninstallConfirm()">
+      <div class="modal-box relative z-10 !opacity-100 bg-base-100 border border-base-300 shadow-2xl max-w-lg space-y-4">
+        <h3 class="font-bold text-lg text-error" x-text="$store.i18n.t($store.plugins.uninstallModal?.target?.isMultiRole ? 'plugins_uninstall_whole_package' : 'plugins_uninstall_confirm_title')"></h3>
+
+        <template x-if="$store.plugins.uninstallModal">
+          <div class="space-y-3 text-sm">
+            <div class="rounded-xl bg-base-200/70 p-3 space-y-1.5">
+              <div class="text-xs text-base-content/60" x-text="$store.i18n.t('plugins_uninstall_impact_package')"></div>
+              <div class="font-semibold" x-text="$store.plugins.uninstallModal.packageName"></div>
+              <div x-show="$store.plugins.uninstallModal.selectedCatalogID" class="text-xs font-mono text-base-content/60 break-all" x-text="$store.plugins.uninstallModal.selectedCatalogID"></div>
+            </div>
+
+            <div x-show="($store.plugins.uninstallModal.target?.roles || []).length > 0" class="space-y-1">
+              <div class="text-xs font-semibold text-base-content/75" x-text="$store.i18n.t('plugins_uninstall_impact_roles')"></div>
+              <div class="flex flex-wrap gap-1.5">
+                <template x-for="r in ($store.plugins.uninstallModal.target?.roles || [])" :key="r.id">
+                  <span class="badge badge-sm badge-outline" x-text="$store.experts.displayName(r)"></span>
+                </template>
+              </div>
+            </div>
+
+            <div x-show="$store.plugins.uninstallModal.target?.hasWorkbench" class="text-xs text-base-content/80 flex items-center gap-1.5">
+              <span>🗂️</span>
+              <span x-text="$store.i18n.t('plugins_uninstall_impact_workbench')"></span>
+            </div>
+
+            <div x-show="$store.plugins.uninstallLoadingDeps" class="text-xs text-base-content/60 flex items-center gap-1.5">
+              <span class="loading loading-spinner loading-xs"></span>
+              <span x-text="$store.i18n.t('loading')"></span>
+            </div>
+
+            <div x-show="($store.plugins.uninstallModal.dependents || []).length > 0" class="rounded-xl border border-warning/40 bg-warning/10 p-2.5 space-y-1">
+              <div class="text-xs font-semibold text-warning" x-text="$store.i18n.t('plugins_uninstall_impact_dependents')"></div>
+              <div class="flex flex-wrap gap-1">
+                <template x-for="depName in ($store.plugins.uninstallModal.dependents || [])" :key="depName">
+                  <span class="badge badge-xs badge-warning badge-outline" x-text="depName"></span>
+                </template>
+              </div>
+            </div>
+
+            <!-- 冲突或不明来源时要求显式选择具体来源，禁止猜测 -->
+            <div x-show="$store.plugins.uninstallModal.target?.ambiguous" class="rounded-xl border border-error/40 bg-error/10 p-3 space-y-2">
+              <div class="text-xs font-semibold text-error" x-text="$store.i18n.t(($store.plugins.uninstallModal.target?.candidates || []).length > 0 ? 'plugins_uninstall_select_source' : 'plugins_uninstall_ambiguous_hint')"></div>
+              <div class="space-y-1.5" x-show="($store.plugins.uninstallModal.target?.candidates || []).length > 0">
+                <template x-for="cand in ($store.plugins.uninstallModal.target?.candidates || [])" :key="cand.catalogID">
+                  <label class="flex items-center gap-2 cursor-pointer text-xs">
+                    <input type="radio" name="uninstall-source-candidate" class="radio radio-xs radio-error"
+                           :value="cand.catalogID"
+                           :checked="$store.plugins.uninstallModal.selectedCatalogID === cand.catalogID"
+                           @change="$store.plugins.uninstallModal.selectedCatalogID = cand.catalogID" />
+                    <span class="font-mono break-all" x-text="cand.label"></span>
+                  </label>
+                </template>
+              </div>
+            </div>
+
+            <p class="text-xs text-base-content/70 bg-base-200/50 rounded-xl p-2.5" x-text="$store.i18n.t('plugins_uninstall_impact_warning')"></p>
+          </div>
+        </template>
+
+        <div class="modal-action flex-wrap gap-2">
+          <button type="button" class="btn btn-ghost btn-sm" @click="$store.plugins.closeUninstallConfirm()" x-text="$store.i18n.t('cancel')"></button>
+          <button x-show="$store.plugins.uninstallModal?.canDisable" type="button" class="btn btn-outline btn-sm"
+                  @click="$store.plugins.disableFromUninstallModal()" x-text="$store.i18n.t('plugins_uninstall_disable_instead')"></button>
+          <button type="button" class="btn btn-error btn-sm"
+                  :disabled="!$store.plugins.uninstallModal?.selectedCatalogID"
+                  @click="$store.plugins.confirmPackageUninstall()"
+                  x-text="$store.i18n.t($store.plugins.uninstallModal?.target?.isMultiRole ? 'plugins_uninstall_whole_package' : 'plugins_uninstall')"></button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="$store.plugins.closeUninstallConfirm()"></div>
+    </dialog>
+
+    <!-- 来源智能补全与外发授权弹窗 -->
+    <dialog class="modal" id="enrich_policy_modal" x-effect="$store.plugins.showEnrichPolicyModal ? (!$el.open && $el.showModal()) : $el.close()" @close="$store.plugins.showEnrichPolicyModal = false">
+      <div class="modal-box max-w-lg bg-base-200 border border-base-300 space-y-3">
+        <h3 class="font-bold text-lg" x-text="$store.i18n.t('plugins_enrich_policy_title')"></h3>
+        <div class="text-xs font-mono opacity-70">
+          <span x-text="$store.i18n.t('plugins_enrich_source_label') + '：'"></span>
+          <span x-text="$store.plugins.enrichPolicySource"></span>
+        </div>
+        <template x-if="$store.plugins.enrichPolicy">
+          <div class="space-y-3 text-xs">
+            <div class="rounded-xl border border-base-300 bg-base-100 p-3 space-y-1.5">
+              <div><span class="font-semibold" x-text="$store.i18n.t('plugins_enrich_model_label') + '：'"></span><span class="font-mono" x-text="$store.plugins.enrichPolicy.model_id || $store.i18n.t('plugins_enrich_model_none')"></span></div>
+              <div><span class="font-semibold" x-text="$store.i18n.t('plugins_enrich_will_send') + '：'"></span><span class="font-mono" x-text="($store.plugins.enrichPolicy.will_send_fields || []).join(', ')"></span></div>
+              <div><span class="font-semibold" x-text="$store.i18n.t('plugins_enrich_never_send') + '：'"></span><span class="font-mono" x-text="($store.plugins.enrichPolicy.never_sent_fields || []).join(', ')"></span></div>
+              <div><span class="font-semibold" x-text="$store.i18n.t('plugins_enrich_cost_label') + '：'"></span><span x-text="$store.plugins.enrichPolicy.cost_notice"></span></div>
+              <div><span class="font-semibold" x-text="$store.i18n.t('plugins_enrich_disable_label') + '：'"></span><span x-text="$store.plugins.enrichPolicy.disable_hint"></span></div>
+              <div class="pt-1">
+                <span x-show="$store.plugins.enrichPolicy.consent_valid" class="badge badge-success badge-xs" x-text="$store.i18n.t('plugins_enrich_consent_valid') + $store.plugins.enrichPolicy.consent_model"></span>
+                <span x-show="$store.plugins.enrichPolicy.allow_private_outbound && !$store.plugins.enrichPolicy.consent_valid" class="badge badge-warning badge-xs" x-text="$store.i18n.t('plugins_enrich_consent_invalid') + $store.plugins.enrichErrorMessage($store.plugins.enrichPolicy.consent_issue)"></span>
+                <span x-show="!$store.plugins.enrichPolicy.allow_private_outbound" class="badge badge-ghost badge-xs" x-text="$store.i18n.t('plugins_enrich_consent_none')"></span>
+              </div>
+            </div>
+            <label class="flex items-center justify-between gap-3 cursor-pointer rounded-lg border border-base-300 bg-base-100 px-3 py-2">
+              <span x-text="$store.i18n.t('plugins_enrich_global_enabled')"></span>
+              <input type="checkbox" class="toggle toggle-sm"
+                     :checked="$store.plugins.enrichPolicy.global_enabled"
+                     :disabled="$store.plugins.enrichPolicySaving"
+                     @change="$store.plugins.updateEnrichmentPolicy({ source_key: $store.plugins.enrichPolicySource, global_enabled: $event.target.checked })" />
+            </label>
+            <label class="flex items-center justify-between gap-3 cursor-pointer rounded-lg border border-base-300 bg-base-100 px-3 py-2">
+              <span x-text="$store.i18n.t('plugins_enrich_auto_draft')"></span>
+              <input type="checkbox" class="toggle toggle-sm"
+                     :checked="$store.plugins.enrichPolicy.auto_draft_enabled"
+                     :disabled="$store.plugins.enrichPolicySaving"
+                     @change="$store.plugins.updateEnrichmentPolicy({ source_key: $store.plugins.enrichPolicySource, auto_draft_enabled: $event.target.checked })" />
+            </label>
+            <label class="flex items-center justify-between gap-3 cursor-pointer rounded-lg border border-base-300 bg-base-100 px-3 py-2">
+              <span x-text="$store.i18n.t('plugins_enrich_private_consent')"></span>
+              <input type="checkbox" class="toggle toggle-sm"
+                     :checked="$store.plugins.enrichPolicy.allow_private_outbound"
+                     :disabled="$store.plugins.enrichPolicySaving"
+                     @change="$store.plugins.updateEnrichmentPolicy({ source_key: $store.plugins.enrichPolicySource, allow_private_outbound: $event.target.checked })" />
+            </label>
+            <div x-show="$store.plugins.enrichNotice" class="alert alert-success text-xs py-1.5 px-2.5 rounded-lg" x-text="$store.plugins.enrichNotice"></div>
+            <div x-show="$store.plugins.enrichError" class="alert alert-error text-xs py-1.5 px-2.5 rounded-lg" x-text="$store.plugins.enrichError"></div>
+          </div>
+        </template>
+        <div class="modal-action">
+          <button type="button" class="btn btn-ghost btn-sm" @click="$store.plugins.showEnrichPolicyModal = false" x-text="$store.i18n.t('plugins_entry_close')"></button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="$store.plugins.showEnrichPolicyModal = false"></div>
     </dialog>
 
   </div>

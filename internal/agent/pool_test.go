@@ -267,3 +267,18 @@ func TestPool_AcquireHeadless_WithoutSessionID_GeneratesUniqueIDs(t *testing.T) 
 		t.Fatalf("expected 2 distinct self-generated session entries, got %d", numSessions)
 	}
 }
+
+func TestHeadlessNestedEventsDoNotCompleteParent(t *testing.T) {
+	events := make(chan types.AgentStreamEvent, 5)
+	events <- types.AgentStreamEvent{Type: types.AgentStreamEventToken, Content: "child", IsNested: true}
+	events <- types.AgentStreamEvent{Type: types.AgentStreamEventStatus, Content: "task_done", IsNested: true}
+	events <- types.AgentStreamEvent{Type: types.AgentStreamEventError, IsNested: true}
+	events <- types.AgentStreamEvent{Type: types.AgentStreamEventToken, Content: "merged"}
+	events <- types.AgentStreamEvent{Type: types.AgentStreamEventStatus, Content: "task_done"}
+	close(events)
+	n := 0
+	out, err := new(Pool).consumeHeadlessStream(events, &types.HeadlessOptions{EventCallback: func(types.AgentStreamEvent) { n++ }})
+	if err != nil || out != "merged" || n != 5 {
+		t.Fatalf("result=%q events=%d err=%v", out, n, err)
+	}
+}

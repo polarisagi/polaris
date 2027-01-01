@@ -7,11 +7,26 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/polarisagi/polaris/internal/extension/marketplace"
 	"github.com/polarisagi/polaris/internal/protocol"
 	"github.com/polarisagi/polaris/internal/protocol/schema"
 	"github.com/polarisagi/polaris/internal/store/repo"
 	"github.com/polarisagi/polaris/pkg/types"
 )
+
+type stubRegistryClient struct {
+	page marketplace.RegistrySearchPage
+	item protocol.RegistryEntry
+	err  error
+}
+
+func (s *stubRegistryClient) SearchPage(_ context.Context, _, _ string, _ int) (marketplace.RegistrySearchPage, error) {
+	return s.page, s.err
+}
+
+func (s *stubRegistryClient) ResolveServerVersion(_ context.Context, _, _ string) (protocol.RegistryEntry, error) {
+	return s.item, s.err
+}
 
 func TestHandleListPluginCatalog_ConnectorCuratedVsRegistry(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
@@ -47,15 +62,17 @@ func TestHandleListPluginCatalog_ConnectorCuratedVsRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. 外部 MCP Registry 市场（启用）
+	// 2. 外部内置 MCP Registry 市场（真实内置身份）
 	if err := extRepo.CreateMarketplace(ctx, protocol.Marketplace{
-		ID:        "mcp-registry",
+		ID:        marketplace.BuiltinMCPRegistryID,
 		Name:      "MCP Registry",
 		Type:      "mcp",
-		Publisher: "Anthropic",
-		RepoURL:   "https://registry.modelcontextprotocol.io",
+		Publisher: "modelcontextprotocol",
+		RepoURL:   marketplace.BuiltinMCPRegistryURL,
+		IsBuiltin: 1,
+		TrustTier: 2,
 		Enabled:   1,
-		SortOrder: 50,
+		SortOrder: 15,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +101,12 @@ func TestHandleListPluginCatalog_ConnectorCuratedVsRegistry(t *testing.T) {
 	}
 	payloadOfficial, _ := json.Marshal(officialConn)
 
-	// 外部 Registry 连接器条目
+	// 外部 Registry 连接器旧缓存条目（未安装）
 	registryConn := protocol.RegistryEntry{
-		ID:            "mcp-registry/external-service",
-		MarketplaceID: "mcp-registry",
+		ID:            marketplace.BuiltinMCPRegistryID + "/io.example/external-service",
+		MarketplaceID: marketplace.BuiltinMCPRegistryID,
 		Type:          "mcp",
-		Name:          "external-service",
+		Name:          "io.example/external-service",
 		BrowseKinds:   []string{"connector"},
 	}
 	payloadRegistry, _ := json.Marshal(registryConn)
@@ -120,7 +137,7 @@ func TestHandleListPluginCatalog_ConnectorCuratedVsRegistry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := extRepo.ReplaceMarketplaceCatalog(ctx, "mcp-registry", []types.ExtCatalogRow{
+	if _, err := extRepo.ReplaceMarketplaceCatalog(ctx, marketplace.BuiltinMCPRegistryID, []types.ExtCatalogRow{
 		{ID: registryConn.ID, MarketplaceID: registryConn.MarketplaceID, Type: registryConn.Type, Name: registryConn.Name, Payload: string(payloadRegistry)},
 	}); err != nil {
 		t.Fatal(err)
@@ -145,10 +162,16 @@ func TestHandleListPluginCatalog_ConnectorCuratedVsRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := &PluginHandler{DB: db, ExtRepo: extRepo}
+	h := &PluginHandler{
+		DB:      db,
+		ExtRepo: extRepo,
+		RegistryClient: &stubRegistryClient{
+			page: marketplace.RegistrySearchPage{Entries: []protocol.RegistryEntry{registryConn}},
+		},
+	}
 
 	// ── 场景 1: view=connector 默认（scope=curated）──
-	// 必须仅返回官方精选连接器，排除 mcp-registry 条目
+	// 必须仅返回本地目录连接器，排除内置 MCP Registry 未安装旧缓存
 	reqCurated := httptest.NewRequest("GET", "/v1/plugins/catalog?view=connector", nil)
 	wCurated := httptest.NewRecorder()
 	h.HandleListPluginCatalog(wCurated, reqCurated)
@@ -164,9 +187,9 @@ func TestHandleListPluginCatalog_ConnectorCuratedVsRegistry(t *testing.T) {
 		t.Fatalf("expected only official curated connector in default connector view, got: %+v", respCurated.Catalog)
 	}
 
-	// ── 场景 2: view=connector&scope=registry ──
-	// 显式请求外部 MCP Registry 时，仅返回 mcp-registry 条目
-	reqRegistry := httptest.NewRequest("GET", "/v1/plugins/catalog?view=connector&scope=registry", nil)
+	// ── 场景 2: view=connector&scope=registry&q=external ──
+	// 显式按需搜索外部 MCP Registry 时，返回远端实时单页结果
+	reqRegistry := httptest.NewRequest("GET", "/v1/plugins/catalog?view=connector&scope=registry&q=external", nil)
 	wRegistry := httptest.NewRecorder()
 	h.HandleListPluginCatalog(wRegistry, reqRegistry)
 
@@ -258,13 +281,17 @@ func TestSyncMarketplaces_ScopeDoesNotDeleteOtherMarketplaces(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. 外部 Registry 市场
+	// 2. 外部内置 MCP Registry 市场
 	if err := extRepo.CreateMarketplace(ctx, protocol.Marketplace{
-		ID:        "mcp-registry",
+		ID:        marketplace.BuiltinMCPRegistryID,
 		Name:      "MCP Registry",
 		Type:      "mcp",
+		Publisher: "modelcontextprotocol",
+		RepoURL:   marketplace.BuiltinMCPRegistryURL,
+		IsBuiltin: 1,
+		TrustTier: 2,
 		Enabled:   1,
-		SortOrder: 50,
+		SortOrder: 15,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +302,8 @@ func TestSyncMarketplaces_ScopeDoesNotDeleteOtherMarketplaces(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := extRepo.ReplaceMarketplaceCatalog(ctx, "mcp-registry", []types.ExtCatalogRow{
-		{ID: "mcp-registry/reg1", MarketplaceID: "mcp-registry", Type: "mcp", Name: "reg1", Payload: "{}"},
+	if _, err := extRepo.ReplaceMarketplaceCatalog(ctx, marketplace.BuiltinMCPRegistryID, []types.ExtCatalogRow{
+		{ID: marketplace.BuiltinMCPRegistryID + "/io.example/reg1", MarketplaceID: marketplace.BuiltinMCPRegistryID, Type: "mcp", Name: "io.example/reg1", Payload: "{}"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +315,7 @@ func TestSyncMarketplaces_ScopeDoesNotDeleteOtherMarketplaces(t *testing.T) {
 		CatalogSync: mockSyncer,
 	}
 
-	// 仅同步 scope=curated（仅同步官方，不同步 mcp-registry）
+	// 同步本地目录（scope=curated 或 ""）：跳过内置 MCP Registry，但不得误删其既有缓存
 	syncedCount, err := h.SyncMarketplaces(ctx, true, "curated")
 	if err != nil {
 		t.Fatalf("SyncMarketplaces failed: %v", err)
@@ -297,8 +324,8 @@ func TestSyncMarketplaces_ScopeDoesNotDeleteOtherMarketplaces(t *testing.T) {
 		t.Fatalf("expected 1 synced entry, got %d", syncedCount)
 	}
 
-	// 关键验证：mcp-registry 的缓存项绝对不能被 DeleteOrphanCatalogEntries 误删除！
-	rows, err := db.QueryContext(ctx, "SELECT id FROM extension_catalog WHERE marketplace_id = 'mcp-registry'")
+	// 关键验证：内置 MCP Registry 的既有缓存行不能被 DeleteOrphanCatalogEntries 误删除！
+	rows, err := db.QueryContext(ctx, "SELECT id FROM extension_catalog WHERE marketplace_id = ?", marketplace.BuiltinMCPRegistryID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,11 +333,11 @@ func TestSyncMarketplaces_ScopeDoesNotDeleteOtherMarketplaces(t *testing.T) {
 	foundRegistry := false
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) == nil && id == "mcp-registry/reg1" {
+		if rows.Scan(&id) == nil && id == marketplace.BuiltinMCPRegistryID+"/io.example/reg1" {
 			foundRegistry = true
 		}
 	}
 	if !foundRegistry {
-		t.Fatal("mcp-registry catalog entries were incorrectly wiped by scoped sync!")
+		t.Fatal("builtin MCP Registry catalog entries were incorrectly wiped by scoped sync!")
 	}
 }

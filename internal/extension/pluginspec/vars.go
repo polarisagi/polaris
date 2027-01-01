@@ -8,6 +8,7 @@ import (
 
 // Vars 插件组件运行期变量（ADR-0103 决策二「路径变量」）。
 type Vars struct {
+	Upstream   bool
 	PluginRoot string            // ${PLUGIN_ROOT} / ${CLAUDE_PLUGIN_ROOT}
 	PluginData string            // ${PLUGIN_DATA} / ${CLAUDE_PLUGIN_DATA}
 	ProjectDir string            // ${CLAUDE_PROJECT_DIR}

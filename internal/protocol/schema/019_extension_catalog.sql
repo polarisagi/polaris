@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS extension_catalog_overlay (
     src_hash       TEXT NOT NULL,                  -- 上游 name+description 指纹，不一致即中文过期
     name_zh        TEXT NOT NULL DEFAULT '',
     summary_zh     TEXT NOT NULL DEFAULT '',
+    summary_en     TEXT NOT NULL DEFAULT '',
     description_zh TEXT NOT NULL DEFAULT '',
     description_en TEXT NOT NULL DEFAULT '',       -- 上游描述为空时由插件清单补出
     topics         TEXT NOT NULL DEFAULT '[]',     -- JSON 数组：主题
@@ -123,3 +124,120 @@ ON extension_doc_translation_tasks(principal_id, catalog_id, source_sha256, loca
 
 CREATE INDEX IF NOT EXISTS idx_ext_doc_trans_status
 ON extension_doc_translation_tasks(status);
+
+-- ============================================================================
+-- extension_user_classifications: 用户手动分类与采用结果（按主体与条目隔离）
+-- ============================================================================
+-- 架构角色: 记录用户对扩展的手动分类（含主动清空 cleared=1）与采用的短摘要，
+--   优先级高于来源标注与覆盖层，绝不改写原包、授权或安装状态；previous_json 支持撤销。
+-- 关联: ADR-0123 2027-01-01 复核 / CONTRACT §2
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS extension_user_classifications (
+    principal_id   TEXT NOT NULL,
+    source_key     TEXT NOT NULL DEFAULT '',
+    source_fp      TEXT NOT NULL DEFAULT '',   -- 来源指纹：同 ID 换源时旧覆盖不污染新来源
+    catalog_id     TEXT NOT NULL,
+    topics         TEXT NOT NULL DEFAULT '[]',
+    departments    TEXT NOT NULL DEFAULT '[]',
+    industries     TEXT NOT NULL DEFAULT '[]',
+    life           TEXT NOT NULL DEFAULT '[]',
+    cleared        INTEGER NOT NULL DEFAULT 0,
+    name_zh        TEXT NOT NULL DEFAULT '',
+    summary_zh     TEXT NOT NULL DEFAULT '',
+    summary_en     TEXT NOT NULL DEFAULT '',
+    origin         TEXT NOT NULL DEFAULT 'manual', -- 'manual' | 'ai_adopted'
+    previous_json  TEXT NOT NULL DEFAULT '',
+    updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    PRIMARY KEY (principal_id, catalog_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ext_user_cls_principal
+ON extension_user_classifications(principal_id);
+
+-- ============================================================================
+-- extension_enrichment_policies: 自建扩展智能补全策略（默认关闭、独立可关闭）
+-- ============================================================================
+-- 架构角色: 按主体与来源（含 '__global__' 全局开关）控制自动生成草稿与私有来源外发授权。
+--   默认 auto_draft_enabled=0、allow_private_outbound=0，未授权不影响正常安装。
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS extension_enrichment_policies (
+    principal_id           TEXT NOT NULL,
+    source_key             TEXT NOT NULL,
+    enabled                INTEGER NOT NULL DEFAULT 1,
+    auto_draft_enabled     INTEGER NOT NULL DEFAULT 0,
+    allow_private_outbound INTEGER NOT NULL DEFAULT 0,
+    consent_model          TEXT NOT NULL DEFAULT '',
+    consent_scope          TEXT NOT NULL DEFAULT '',
+    consent_at             TEXT NOT NULL DEFAULT '',
+    updated_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    PRIMARY KEY (principal_id, source_key)
+);
+
+-- ============================================================================
+-- extension_enrichment_drafts: 自建扩展智能补全草稿与异步任务（State-in-DB）
+-- ============================================================================
+-- 架构角色: 隔离用户/来源/实例/修订，按内容哈希+词表版本+提示词版本幂等去重；
+--   未确认草稿绝不影响正式分类或卡片展示。
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS extension_enrichment_drafts (
+    draft_id              TEXT PRIMARY KEY,
+    principal_id          TEXT NOT NULL,
+    source_key            TEXT NOT NULL,
+    instance_key          TEXT NOT NULL DEFAULT '',
+    catalog_id            TEXT NOT NULL,
+    source_revision       TEXT NOT NULL DEFAULT '',
+    content_hash          TEXT NOT NULL,
+    taxonomy_version      INTEGER NOT NULL DEFAULT 2,
+    prompt_version        TEXT NOT NULL DEFAULT 'v1',
+    mode                  TEXT NOT NULL DEFAULT 'manual_ai', -- 'local_rule' | 'manual_ai' | 'auto_draft'
+    status                TEXT NOT NULL DEFAULT 'queued',    -- 'queued' | 'running' | 'ready' | 'adopted' | 'rejected' | 'cancelled' | 'expired' | 'failed'
+    source_kind           TEXT NOT NULL DEFAULT 'readme',    -- 'readme' | 'skill' | 'reference'
+    model_id              TEXT NOT NULL DEFAULT '',
+    suggested_topics      TEXT NOT NULL DEFAULT '[]',
+    suggested_departments TEXT NOT NULL DEFAULT '[]',
+    suggested_industries  TEXT NOT NULL DEFAULT '[]',
+    suggested_life        TEXT NOT NULL DEFAULT '[]',
+    suggested_name_zh     TEXT NOT NULL DEFAULT '',
+    suggested_summary_zh  TEXT NOT NULL DEFAULT '',
+    suggested_doc_zh      TEXT NOT NULL DEFAULT '',
+    rationale             TEXT NOT NULL DEFAULT '',
+    confidence            TEXT NOT NULL DEFAULT '',
+    error_code            TEXT NOT NULL DEFAULT '',
+    attempts              INTEGER NOT NULL DEFAULT 0,
+    created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+-- 仅对在途任务（queued/running）去重：同键同时只允许一个在途任务，终态行保留为可查询的历史轮次，
+-- 显式强刷在终态之后创建新一轮，不改写既有 draft_id。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ext_enrich_dedup
+ON extension_enrichment_drafts(principal_id, source_key, instance_key, catalog_id, source_revision, content_hash, taxonomy_version, prompt_version)
+WHERE status IN ('queued','running');
+
+CREATE INDEX IF NOT EXISTS idx_ext_enrich_principal_catalog
+ON extension_enrichment_drafts(principal_id, catalog_id);
+
+-- ============================================================================
+-- extension_user_docs: 用户采用的私有中文说明正文（按主体与条目隔离）
+-- ============================================================================
+-- 架构角色: 保存用户确认或编辑后采用的中文说明，详情页仅在来源、安装代次与原文摘要仍一致时展示，
+--   绝不改写原包与共享缓存；撤销采用即删除本行并回退到原有文档解析链。
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS extension_user_docs (
+    principal_id    TEXT NOT NULL,
+    catalog_id      TEXT NOT NULL,
+    source_key      TEXT NOT NULL DEFAULT '',
+    source_fp       TEXT NOT NULL DEFAULT '',   -- 来源指纹：市场 ID + 类型 + 规范化仓库地址，换源即失效
+    instance_key    TEXT NOT NULL DEFAULT '',   -- 安装实例 ID + 安装代次（created_at），卸载重装即失效
+    source_revision TEXT NOT NULL DEFAULT '',   -- 采用时的版本/修订，升级后即失效
+    source_sha256   TEXT NOT NULL DEFAULT '',   -- 采用时完整原文摘要，原文任何位置变化即失效
+    doc_zh          TEXT NOT NULL DEFAULT '',
+    model_id        TEXT NOT NULL DEFAULT '',
+    draft_id        TEXT NOT NULL DEFAULT '',
+    updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    PRIMARY KEY (principal_id, catalog_id)
+);

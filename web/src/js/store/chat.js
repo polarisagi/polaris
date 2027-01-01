@@ -110,6 +110,7 @@ const chatStore = {
     const key = sessionKey || this.sessionID || '__blank__'
     const draft = this.drafts[key]
     if (draft) {
+      delete this.drafts[key]
       this.attachments = [...(draft.attachments || [])]
       window.dispatchEvent(new CustomEvent('restore-input', { detail: draft.input || '' }))
       return draft
@@ -466,7 +467,9 @@ const chatStore = {
     if (this.sessionID && this.isSessionRunning(this.sessionID)) return
 
     // 刚点过中断的上一回合还在收尾：等它结束再发，避免撞 409 session_busy
+    const generation = this._loadSeq
     if (this.sessionID) await this._awaitAborted(this.sessionID)
+    if (generation !== this._loadSeq) return
 
     // 新消息发出，清除上次中断状态
     this.lastAbortedInput = null
@@ -495,6 +498,7 @@ const chatStore = {
       url: '/v1/agent/stream',
       body: {
         input,
+        skill_plugin_id: Alpine.store('workbench')?.active?.selected?.plugin,
         session_id: this.sessionID,
         // 仅新会话携带：已存在会话的归属以库内为准（ADR-0097）
         project_id: this.sessionID ? undefined : (Alpine.store('projects').current || undefined),
@@ -1044,7 +1048,8 @@ const chatStore = {
   },
 
   // 把当前视图摘下来：不停止任何 SSE——仍在运行的回合继续在后台跑（ADR-0116）。
-  clearView() {
+  clearView(options = {}) {
+    if (!options.workbench) Alpine.store('workbench')?.reset?.()
     mcpAppsHost.teardownAll('session_changed')
     const run = this.viewRun
     if (run && run.finished && this.runs[run.key] === run) delete this.runs[run.key]
@@ -1057,7 +1062,7 @@ const chatStore = {
 
   bindExpertSession(data, expert, options = {}) {
     this._loadSeq++
-    this.clearView()
+    this.clearView(options)
     this.sessionID = data.session_id
     this.expertBinding = {
       pluginID: data.expert_plugin_id || expert.plugin_id,
@@ -1077,9 +1082,9 @@ const chatStore = {
     }
   },
 
-  newSession() {
+  newSession(options = {}) {
     this._loadSeq++
-    this.clearView()
+    this.clearView(options)
     this.sessionID = null
     this.attachments = []
     window.dispatchEvent(new CustomEvent('restore-input', { detail: '' }))
@@ -1104,6 +1109,7 @@ const chatStore = {
     const seq = ++this._loadSeq
     this.clearView()
     this.sessionID = sessionID
+    this.restoreDraft(sessionID)
     try { localStorage.setItem('polaris_session_id', sessionID) } catch { /* 私有窗口 */ }
 
     // 该会话在本页仍有进行中的回合：直接接回视图（run 持有的 messages 已含用户消息与流式产物）

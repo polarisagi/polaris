@@ -45,3 +45,10 @@ type ExtensionInstaller interface {
 	// UpdateInstance 更新扩展实例元数据（状态/错误信息）。
 	UpdateInstance(ctx context.Context, id string, upd marketplace.InstanceUpdate) error
 }
+
+// BuiltinRegistryClient 内置官方 MCP Registry 按需搜索与安装前复核的消费端接口。
+// 实现：marketplace.MCPMarketplaceClient / marketplace.CatalogSync
+type BuiltinRegistryClient interface {
+	SearchPage(ctx context.Context, query, cursor string, limit int) (marketplace.RegistrySearchPage, error)
+	ResolveServerVersion(ctx context.Context, serverName, version string) (protocol.RegistryEntry, error)
+}

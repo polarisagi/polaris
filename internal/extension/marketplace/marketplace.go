@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"log/slog"
 
@@ -52,7 +53,17 @@ type mcpRegistryResponse struct {
 }
 
 type mcpRegistryServer struct {
-	Server mcpServerDef `json:"server"`
+	Server mcpServerDef   `json:"server"`
+	Meta   *mcpServerMeta `json:"_meta,omitempty"`
+}
+
+type mcpServerMeta struct {
+	Official *mcpOfficialMeta `json:"io.modelcontextprotocol.registry/official,omitempty"`
+}
+
+type mcpOfficialMeta struct {
+	Status   string `json:"status,omitempty"`
+	IsLatest bool   `json:"isLatest,omitempty"`
 }
 
 type mcpServerDef struct {
@@ -73,10 +84,20 @@ type mcpRemoteDef struct {
 	URL  string `json:"url"`
 }
 
-// Search 查询官方 MCP 注册表（GET /v0.1/servers?search=<query>）并映射为 RegistryEntry 列表。
+// Search 查询官方 MCP 注册表（GET /v0.1/servers?search=<query>&version=latest）并映射为 RegistryEntry 列表。
 func (c *MCPMarketplaceClient) Search(ctx context.Context, query string) ([]protocol.RegistryEntry, error) {
-	searchURL := fmt.Sprintf("%s/servers?search=%s", c.registryURL, url.QueryEscape(query))
-	slog.Info("marketplace: searching for packages", "query", query)
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	params := url.Values{
+		"search":  {q},
+		"version": {"latest"},
+		"limit":   {fmt.Sprint(RegistrySearchDefaultPageLimit)},
+	}
+	searchURL := strings.TrimRight(c.registryURL, "/") + "/servers?" + params.Encode()
+	// 不记录原始查询串，防止用户搜索词进入服务端日志。
+	slog.Info("marketplace: searching for packages", "query_len", utf8.RuneCountInString(q))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
 	if err != nil {
 		slog.Error("marketplace: invalid search request", "err", err)
@@ -85,17 +106,20 @@ func (c *MCPMarketplaceClient) Search(ctx context.Context, query string) ([]prot
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, apperr.Wrap(apperr.CodeInternal, "marketplace: search failed", err)
+		return nil, apperr.Wrap(apperr.CodeNetworkUnavailable, "marketplace: search failed", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, apperr.New(apperr.CodeInternal, fmt.Sprintf("marketplace: search returned %d", resp.StatusCode))
+		return nil, apperr.New(apperr.CodeNetworkUnavailable, fmt.Sprintf("marketplace: search returned %d", resp.StatusCode))
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRegistrySearchBytes+1))
 	if err != nil {
 		return nil, apperr.Wrap(apperr.CodeInternal, "marketplace: failed to read response", err)
+	}
+	if int64(len(data)) > maxRegistrySearchBytes {
+		return nil, apperr.New(apperr.CodeInvalidInput, "marketplace: search response exceeds size limit")
 	}
 
 	var raw mcpRegistryResponse
@@ -105,6 +129,9 @@ func (c *MCPMarketplaceClient) Search(ctx context.Context, query string) ([]prot
 
 	results := make([]protocol.RegistryEntry, 0, len(raw.Servers))
 	for _, s := range raw.Servers {
+		if serverOfficialStatus(s.Meta) == "deleted" {
+			continue
+		}
 		if entry, ok := registryEntry(s.Server); ok {
 			results = append(results, entry)
 		}

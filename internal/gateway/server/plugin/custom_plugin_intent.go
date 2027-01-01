@@ -35,6 +35,7 @@ func (h *PluginHandler) HandleCreatePluginFromIntent(
 	if h.ClearToolSchemaCache != nil {
 		h.ClearToolSchemaCache()
 	}
+	h.triggerAutoDraftForEntry(authenticatedPrincipal(r), "user", extID)
 	httputil.WriteJSONStatus(w, http.StatusCreated, map[string]any{
 		"id": extID, "name": pluginName, "type": "plugin", "plugin_dir": pluginDir,
 	})

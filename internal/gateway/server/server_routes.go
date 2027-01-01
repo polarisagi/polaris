@@ -278,6 +278,18 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/plugins/documentation/translations", s.pluginHandler.HandleCreatePluginTranslation)
 	mux.HandleFunc("GET /v1/plugins/documentation/translations", s.pluginHandler.HandleGetPluginTranslationTask)
 
+	// 自建扩展手动分类与可选智能补全 API（ADR-0123 2027-01-01 复核；默认关闭自动调用、独立可关闭）
+	mux.HandleFunc("GET /v1/plugins/enrichment/rules", s.pluginHandler.HandleSuggestLocalClassificationRules)
+	mux.HandleFunc("GET /v1/plugins/enrichment/policy", s.pluginHandler.HandleGetEnrichmentPolicy)
+	mux.HandleFunc("PUT /v1/plugins/enrichment/policy", s.pluginHandler.HandleUpdateEnrichmentPolicy)
+	mux.HandleFunc("PUT /v1/plugins/classification", s.pluginHandler.HandleSaveManualClassification)
+	mux.HandleFunc("POST /v1/plugins/classification/undo", s.pluginHandler.HandleUndoClassification)
+	mux.HandleFunc("POST /v1/plugins/enrichment/drafts", s.pluginHandler.HandleCreateEnrichmentDraft)
+	mux.HandleFunc("GET /v1/plugins/enrichment/drafts", s.pluginHandler.HandleGetEnrichmentDraft)
+	mux.HandleFunc("POST /v1/plugins/enrichment/drafts/{draftID}/adopt", s.pluginHandler.HandleAdoptEnrichmentDraft)
+	mux.HandleFunc("POST /v1/plugins/enrichment/drafts/{draftID}/reject", s.pluginHandler.HandleRejectEnrichmentDraft)
+	mux.HandleFunc("POST /v1/plugins/enrichment/drafts/{draftID}/cancel", s.pluginHandler.HandleCancelEnrichmentDraft)
+
 	// 已安装插件管理 API（对接 plugins 运行时表）
 	// Claude 插件 channels：安装 ≠ 启用（ADR-0103 决策三）；须注册在 /v1/plugins/{id} 通配之前可读。
 	mux.HandleFunc("GET /v1/plugins/channels", s.pluginHandler.HandleListPluginChannels)
@@ -287,6 +299,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/plugins/{id}", s.pluginHandler.HandleUpdatePlugin)
 	mux.HandleFunc("POST /v1/plugins/{id}/mcp/{serverName}/toggle", s.pluginHandler.HandleTogglePluginMCP)
 	mux.HandleFunc("POST /v1/plugins/{id}/upgrade", s.pluginHandler.HandleUpgradePlugin)
+	mux.HandleFunc("POST /v1/plugins/{id}/workbench/call", s.handleWorkbenchCall)
 	// 插件 userConfig（ADR-0103 决策三；敏感值加密存储、只回报 is_set）
 	// Codex 应用绑定（ADR-0103 决策四）
 	mux.HandleFunc("GET /v1/plugins/{id}/apps", s.pluginHandler.HandleListPluginApps)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -68,8 +69,8 @@ func (p *AgentDefinitionProvider) ListAgentDefinitions(ctx context.Context) ([]A
 	seen := map[string]bool{}
 	var out []AgentDefinition
 	var diags []pluginspec.Diagnostic
-	addDir := func(dir, source string) {
-		agents, ds := pluginspec.ListAgentDir(dir)
+	addDir := func(dir, source, format string) {
+		agents, ds := pluginspec.ListScopedAgents(dir, format)
 		diags = append(diags, ds...)
 		for _, a := range agents {
 			if seen[a.Name] {
@@ -81,10 +82,23 @@ func (p *AgentDefinitionProvider) ListAgentDefinitions(ctx context.Context) ([]A
 	}
 	if p.projectDirs != nil {
 		for _, root := range p.projectDirs() {
-			addDir(filepath.Join(root, ".polaris", "agents"), "project")
+			for _, sub := range []string{".polaris", ".claude", ".codex"} {
+				dir := filepath.Join(root, sub, "agents")
+				if secureAgentPath(root, dir) {
+					addDir(dir, "project", map[string]string{".claude": "claude", ".codex": "codex"}[sub])
+				}
+			}
 		}
 	}
-	addDir(UserAgentsDir(p.dataDir), "user")
+	addDir(UserAgentsDir(p.dataDir), "user", "")
+	if home, err := os.UserHomeDir(); err == nil {
+		addDir(filepath.Join(home, ".claude", "agents"), "user", "claude")
+		codex := os.Getenv("CODEX_HOME")
+		if !filepath.IsAbs(codex) {
+			codex = filepath.Join(home, ".codex")
+		}
+		addDir(filepath.Join(codex, "agents"), "user", "codex")
+	}
 	for _, b := range builtinAgents() {
 		if !seen[b.Name] {
 			seen[b.Name] = true
@@ -117,9 +131,12 @@ func (p *AgentDefinitionProvider) pluginAgents(ctx context.Context) ([]AgentDefi
 			continue
 		}
 		for _, entry := range spec.Agents {
+			if !secureAgentPath(row.InstallPath, entry.File) {
+				continue
+			}
 			a, ds, ok := pluginspec.ParseAgentFile(entry.File, entry.Name, true)
 			diags = append(diags, ds...)
-			if !ok || !withinRoot(row.InstallPath, entry.File) {
+			if !ok || a.Name != entry.Name {
 				continue
 			}
 			out = append(out, definitionFrom(a, row.Name+":"+entry.Name, "plugin:"+row.ID, row.Name))
@@ -158,7 +175,7 @@ func (p *AgentDefinitionProvider) ListExperts(ctx context.Context) ([]ExpertDefi
 				if entry.Name != expert.EntryAgent {
 					continue
 				}
-				if !withinRoot(row.InstallPath, entry.File) {
+				if !secureAgentPath(row.InstallPath, entry.File) {
 					diags = append(diags, pluginspec.Diagnostic{
 						Severity:  "error",
 						Component: "expert",
@@ -170,7 +187,7 @@ func (p *AgentDefinitionProvider) ListExperts(ctx context.Context) ([]ExpertDefi
 				}
 				a, ds, ok := pluginspec.ParseAgentFile(entry.File, entry.Name, true)
 				diags = append(diags, ds...)
-				if !ok {
+				if !ok || a.Name != entry.Name {
 					continue
 				}
 				x := definitionFrom(a, canonical, "plugin:"+row.ID, row.Name)
@@ -199,6 +216,16 @@ func (p *AgentDefinitionProvider) ResolveNamedExpert(ctx context.Context, name s
 	if err != nil {
 		return nil, nil, err
 	}
+	seen := false
+	for _, candidate := range experts {
+		if candidate.Agent.Name != name {
+			continue
+		}
+		if seen {
+			return nil, nil, apperr.New(apperr.CodeConflict, "ambiguous expert profile")
+		}
+		seen = true
+	}
 	for i := range experts {
 		if experts[i].Agent.Name != name {
 			continue
@@ -214,12 +241,26 @@ func (p *AgentDefinitionProvider) ResolveNamedExpert(ctx context.Context, name s
 			AllowDelegation: experts[i].Type == "team"}
 		if experts[i].Type == "team" {
 			for _, member := range experts[i].Members {
+				if member == experts[i].EntryAgent {
+					continue
+				}
 				profile.AllowedAgentTargets = append(profile.AllowedAgentTargets, experts[i].PluginName+":"+member)
 			}
+			profile.AllowDelegation = len(profile.AllowedAgentTargets) > 0
+			profile.Instructions += "\n团队委派：将 TeamCreate、Agent、SendMessage 的意图映射到宿主工具。并行工作优先调用 spawn_agents，tasks 中每项填写 role 和 prompt，wait 取 all；单人委派可用 transfer_to_agent。仅可委派给 " + strings.Join(profile.AllowedAgentTargets, ", ") + "。按需拆分任务，传递必要且已授权的上下文。等待真实结果并合并交付，说明失败、缺失或超时，不得伪造消息。"
 		}
 		return profile, &experts[i], nil
 	}
 	return nil, nil, apperr.New(apperr.CodeNotFound, fmt.Sprintf("unknown installed expert %q", name))
+}
+
+func secureAgentPath(root, file string) bool {
+	r, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	f, err := filepath.EvalSymlinks(file)
+	return err == nil && withinRoot(root, file) && withinRoot(r, f)
 }
 
 func withinRoot(root, file string) bool {
@@ -239,6 +280,15 @@ func (p *AgentDefinitionProvider) ResolveAgentProfile(ctx context.Context, name 
 	defs, _, err := p.ListAgentDefinitions(ctx)
 	if err != nil {
 		return nil, err
+	}
+	matches := 0
+	for _, d := range defs {
+		if d.Name == name {
+			matches++
+		}
+	}
+	if matches > 1 {
+		return nil, apperr.New(apperr.CodeConflict, "ambiguous agent source")
 	}
 	for _, d := range defs {
 		if d.Name != name {
